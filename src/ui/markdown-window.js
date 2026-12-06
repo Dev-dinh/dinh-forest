@@ -1,0 +1,9502 @@
+import { createInlineMarkdownEditor } from '../editor/inline-markdown-editor.js';
+import { searchMarkdownDocument } from '../markdown/markdown-document-search.js';
+import { navigationShortcutLabels } from './reader-shortcuts.js';
+import {
+    enhanceRenderedCodeBlocks,
+    enhanceRenderedMathBlocks,
+} from '../editor/inline-rendering.js';
+import {
+    enhanceRenderedTableBlocks,
+} from '../editor/table-copy-actions.js';
+import {
+    annotationPageLabel,
+    safeAnnotationColor,
+} from '../editor/pdf-annotations.js';
+import {
+    createEmptyAnnotationOverlay,
+} from '../core/markdown-annotation-overlay.js';
+import {
+    collectMatchedAnnotationRanges,
+    protectEditableBlocksWithAnnotations,
+} from '../core/markdown-revision-session.js';
+import {
+    assertMarkdownAnnotationSegmentLimit,
+    createMarkdownAnnotationTextQuote,
+    markdownAnnotationRangeMatchesSource,
+    MarkdownLocalAnnotations,
+} from '../core/markdown-local-annotations.js';
+import {
+    resolvePDFPageIndexHint,
+    resolveSourceMapRegion,
+} from '../core/markdown-source-map.js';
+import {
+    AI_TARGET_LANGUAGES,
+    isSupportedAITargetLanguage,
+} from '../config/ai-preferences.js';
+import {
+    getMarkdownReaderAlignmentCss,
+    getMarkdownReaderFontFamily,
+    getMarkdownReaderLineHeightCss,
+    getMarkdownReaderWidthCss,
+    MARKDOWN_READER_ALIGNMENT_DEFAULT,
+    MARKDOWN_READER_ALIGNMENT_OPTIONS,
+    MARKDOWN_READER_FONT_DEFAULT,
+    MARKDOWN_READER_FONT_OPTIONS,
+    MARKDOWN_READER_FONT_SIZE_DEFAULT as DEFAULT_READER_FONT_SIZE,
+    MARKDOWN_READER_FONT_SIZE_MAX as MAX_READER_FONT_SIZE,
+    MARKDOWN_READER_FONT_SIZE_MIN as MIN_READER_FONT_SIZE,
+    MARKDOWN_READER_LINE_HEIGHT_DEFAULT,
+    MARKDOWN_READER_LINE_HEIGHT_OPTIONS,
+    MARKDOWN_READER_NOTES_WIDTH_DEFAULT,
+    MARKDOWN_READER_NOTES_WIDTH_MAX,
+    MARKDOWN_READER_NOTES_WIDTH_MIN,
+    MARKDOWN_READER_OUTLINE_WIDTH_DEFAULT,
+    MARKDOWN_READER_OUTLINE_WIDTH_MAX,
+    MARKDOWN_READER_OUTLINE_WIDTH_MIN,
+    MARKDOWN_READER_SOURCE_PEEK_DEFAULT,
+    MARKDOWN_READER_WIDTH_DEFAULT,
+    MARKDOWN_READER_WIDTH_OPTIONS,
+    normalizeMarkdownReaderAlignment,
+    normalizeMarkdownReaderFont,
+    normalizeMarkdownReaderFontSize,
+    normalizeMarkdownReaderLineHeight,
+    normalizeMarkdownReaderPanelLayout,
+    normalizeMarkdownReaderSourcePeek,
+    normalizeMarkdownReaderWidth,
+} from '../config/reader-preferences.js';
+import {
+    NOTE_ANNOTATION_NOT_IN_PDF,
+    NOTE_EDITOR_UNAVAILABLE,
+    NOTE_SELECTION_NOT_LOCATED,
+    noteBridgeError,
+} from '../core/zotero-note-bridge.js';
+import { createZoteroNotesPanel } from './zotero-notes-panel.js';
+import { createReferencesPanel } from './references-panel.js';
+import { createSideReaderPanel } from './side-reader-panel.js';
+import { createBulkReferencesModal } from './bulk-references-modal.js';
+import {
+    accessibleAnnotationText,
+    annotationSynchronizationLabelKey,
+    comparePdfAnnotations,
+} from '../core/pdf-annotation.js';
+import {
+    createEmptyNoteListFilter,
+    filterNoteList,
+    findActiveNoteOffset,
+    reconcileNoteListFilter,
+} from './note-list-filter.js';
+import { createLocalization } from '../i18n/localization.js';
+import { findGitHubRepositories } from '../markdown/github-repository-links.js';
+import { safeMarkdownLinkURL } from '../markdown/markdown-html.js';
+import {
+    computeAlignedMarkdownOutline,
+    headingLevelsForDocumentStructure,
+    computeDocumentFigures,
+    computeMarkdownAssetOutline,
+    computeMarkdownCitations,
+    computeMarkdownFootnotes,
+    computeMarkdownFragmentIndex,
+    computeVisibleChromeRanges,
+    createMarkdownAnalysisCache,
+} from '../markdown/markdown-analysis-cache.js';
+import {
+    createVisibleMarkdownTextIndex,
+    expandMarkdownRangeToMathBoundaries,
+    imageDescriptionSource,
+    legacyMathEmphasisVisibleTextForRanges,
+    noteMathSegmentsForRanges,
+} from '../markdown/markdown-visible-text.js';
+import {
+    createMarkdownFragmentID,
+    createMarkdownReadingPositionAnchor,
+    resolveMarkdownReadingPosition,
+} from '../markdown/markdown-outline.js';
+import {
+    selectSourcePeek,
+    sourcePeekKey,
+} from '../core/source-peek.js';
+import {
+    appendInlineMathText,
+    appendRenderedMarkdown,
+    renderedPlainText,
+} from '../editor/rendered-markdown-dom.js';
+import {
+    createTranslationReadingPositionAnchor,
+    mapComparisonRangeToSource,
+    mapSourceRangeToComparison,
+    resolveTranslationReadingPosition,
+} from '../markdown/markdown-translation-blocks.js';
+import {
+    createLucideIcon,
+    LUCIDE_ICONS,
+} from '../icons/lucide-icon.js';
+import { createConfirmationDialog } from './confirmation-dialog.js';
+import { createLoadingPresentation } from './markdown-loading-state.js';
+import {
+    mergeLandmarks,
+    nextLandmark,
+    previousLandmark,
+} from './landmark-navigation.js';
+import {
+    isCopyShortcut,
+    isNextAssetShortcut,
+    isNextHeadingShortcut,
+    isNextNoteShortcut,
+    isPreviousAssetShortcut,
+    isPreviousHeadingShortcut,
+    isPreviousNoteShortcut,
+    isShortcutsPanelShortcut,
+} from './shortcut-matchers.js';
+import { readerShortcutGroups } from './reader-shortcuts.js';
+
+const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
+const BUNDLED_MARKDOWN_STYLES = typeof __MKTERO_MARKDOWN_STYLES__ === 'string'
+    ? __MKTERO_MARKDOWN_STYLES__
+    : null;
+const DOCUMENT_ACTION_STATUS_TIMEOUT_MS = 5_000;
+// One stable identity for "no ranges", so an unchanged reading mode keeps the
+// same outline inputs and the outline list is not rebuilt for nothing.
+const NO_OUTLINE_RANGES = Object.freeze([]);
+const DOCUMENT_ACTION_FEEDBACK = Object.freeze({
+    saveSnapshot: Object.freeze({
+        progress: 'viewer.snapshotSaving',
+        success: 'viewer.snapshotSaved',
+        failure: 'viewer.snapshotSaveFailed',
+    }),
+    exportMarkdown: Object.freeze({
+        progress: 'viewer.markdownExporting',
+        success: 'viewer.markdownExported',
+        failure: 'viewer.markdownExportFailed',
+        neutralStatus: 'cancelled',
+    }),
+    exportObsidian: Object.freeze({
+        progress: 'viewer.obsidianExporting',
+        success: 'viewer.obsidianExported',
+        failure: 'viewer.obsidianExportFailed',
+        neutralStatus: 'cancelled',
+    }),
+    openObsidian: Object.freeze({
+        progress: 'viewer.obsidianOpening',
+        success: 'viewer.obsidianOpened',
+        failure: 'viewer.obsidianOpenFailed',
+        neutralStatus: 'cancelled',
+    }),
+    exportEpub: Object.freeze({
+        progress: 'viewer.epubExporting',
+        success: 'viewer.epubExported',
+        failure: 'viewer.exportEpubFailed',
+        neutralStatus: 'cancelled',
+    }),
+});
+const WARNING_TOAST_TIMEOUT_MS = 5_000;
+const CORRECTION_UNDO_TIMEOUT_MS = 8_000;
+const OUTLINE_SEGMENT_HEADINGS = 'headings';
+const OUTLINE_SEGMENT_FIGURES = 'figures';
+const OUTLINE_SEGMENT_ANNOTATIONS = 'annotations';
+const OUTLINE_SEGMENTS = Object.freeze([
+    OUTLINE_SEGMENT_HEADINGS,
+    OUTLINE_SEGMENT_FIGURES,
+    OUTLINE_SEGMENT_ANNOTATIONS,
+]);
+const OUTLINE_SEGMENT_LABEL_KEYS = Object.freeze({
+    [OUTLINE_SEGMENT_HEADINGS]: 'viewer.outlineHeadings',
+    [OUTLINE_SEGMENT_FIGURES]: 'viewer.outlineFigures',
+    [OUTLINE_SEGMENT_ANNOTATIONS]: 'viewer.outlineAnnotations',
+});
+// Why a note cannot take an annotation, by the bridge's error code.
+const ADD_TO_NOTE_ERROR_KEYS = new Map([
+    [NOTE_EDITOR_UNAVAILABLE, 'notes.addToNoteNeedsNote'],
+    [NOTE_ANNOTATION_NOT_IN_PDF, 'notes.addToNoteNotInPDF'],
+    [NOTE_SELECTION_NOT_LOCATED, 'notes.addToNoteNotLocated'],
+]);
+const SOURCE_PEEK_DELAY_MS = 80;
+// Reading-pane width at or below which the Save and export button folds into
+// the document actions menu. Measured in the reader preview: with the button,
+// the English toolbar needs about 651px when the translated tab shows a long
+// language name ("Portuguese (Brazil)"); without it, about 611px. 680px
+// leaves room for the first case; the 620px container query that removes the
+// dividers in ui/markdown.css is a separate, smaller step.
+export const MARKDOWN_TOOLBAR_EXPORT_FOLD_WIDTH = 680;
+const READING_POSITION_SAVE_DELAY_MS = 500;
+const SIDE_PANEL_KEYBOARD_STEP = 16;
+const SIDE_PANEL_RESIZE_ACTIVATION_DISTANCE = 4;
+// Once a drag is under way, only a clearly vertical move (a scrollbar drag
+// that slid sideways) cancels it. Ordinary hand drift must not.
+const SIDE_PANEL_RESIZE_VERTICAL_CANCEL_DISTANCE = 48;
+const SIDE_PANEL_RESIZE_VERTICAL_CANCEL_RATIO = 2;
+const RESPONSIVE_SIDE_PANEL_BREAKPOINTS = Object.freeze({
+    outline: 820,
+    notes: 1120,
+});
+const LATIN_TRANSLATION_FONT_OPTIONS = createFontOptions([
+    ['stix-two-text', 'viewer.fontSTIXTwoText',
+        'var(--reader-translation-font-latin)'],
+    ['georgia', 'viewer.fontGeorgia',
+        'Georgia, Cambria, "Times New Roman", serif'],
+    ['cambria', 'viewer.fontCambria',
+        'Cambria, Georgia, "Times New Roman", serif'],
+    ['times-new-roman', 'viewer.fontTimesNewRoman',
+        '"Times New Roman", Georgia, Cambria, serif'],
+]);
+const TRANSLATION_FONT_OPTIONS = Object.freeze({
+    'zh-CN': createFontOptions([
+        ['noto-serif-sc', 'viewer.fontNotoSerifSC',
+            'var(--reader-translation-font-zh-cn)'],
+        ['source-han-serif-sc', 'viewer.fontSourceHanSerifSC',
+            '"Source Han Serif SC", "Source Han Serif CN", "Noto Serif SC", "Songti SC", STSong, SimSun, serif'],
+        ['songti-sc', 'viewer.fontSongtiSC',
+            '"Songti SC", STSong, "Noto Serif SC", "Source Han Serif SC", SimSun, serif'],
+        ['simsun', 'viewer.fontSimSun',
+            'SimSun, "Noto Serif SC", "Source Han Serif SC", "Songti SC", STSong, serif'],
+    ]),
+    'zh-TW': createFontOptions([
+        ['noto-serif-tc', 'viewer.fontNotoSerifTC',
+            'var(--reader-translation-font-zh-tw)'],
+        ['source-han-serif-tc', 'viewer.fontSourceHanSerifTC',
+            '"Source Han Serif TC", "Source Han Serif TW", "Noto Serif TC", "Songti TC", PMingLiU, serif'],
+        ['songti-tc', 'viewer.fontSongtiTC',
+            '"Songti TC", "Noto Serif TC", "Source Han Serif TC", PMingLiU, serif'],
+        ['pmingliu', 'viewer.fontPMingLiU',
+            'PMingLiU, "Noto Serif TC", "Source Han Serif TC", "Songti TC", serif'],
+    ]),
+    'ja-JP': createFontOptions([
+        ['noto-serif-jp', 'viewer.fontNotoSerifJP',
+            'var(--reader-translation-font-ja)'],
+        ['source-han-serif-jp', 'viewer.fontSourceHanSerifJP',
+            '"Source Han Serif JP", "Noto Serif JP", "Yu Mincho", YuMincho, "Hiragino Mincho ProN", serif'],
+        ['yu-mincho', 'viewer.fontYuMincho',
+            '"Yu Mincho", YuMincho, "Noto Serif JP", "Source Han Serif JP", "Hiragino Mincho ProN", serif'],
+        ['hiragino-mincho', 'viewer.fontHiraginoMincho',
+            '"Hiragino Mincho ProN", "Hiragino Mincho Pro", "Noto Serif JP", "Source Han Serif JP", "Yu Mincho", serif'],
+    ]),
+    'ko-KR': createFontOptions([
+        ['noto-serif-kr', 'viewer.fontNotoSerifKR',
+            'var(--reader-translation-font-ko)'],
+        ['source-han-serif-k', 'viewer.fontSourceHanSerifK',
+            '"Source Han Serif K", "Noto Serif KR", AppleMyungjo, Batang, serif'],
+        ['apple-myungjo', 'viewer.fontAppleMyungjo',
+            'AppleMyungjo, "Noto Serif KR", "Source Han Serif K", Batang, serif'],
+        ['batang', 'viewer.fontBatang',
+            'Batang, "Noto Serif KR", "Source Han Serif K", AppleMyungjo, serif'],
+    ]),
+    'es-ES': LATIN_TRANSLATION_FONT_OPTIONS,
+    'fr-FR': LATIN_TRANSLATION_FONT_OPTIONS,
+    'pt-BR': LATIN_TRANSLATION_FONT_OPTIONS,
+});
+const SIDE_PANEL_CONFIG = Object.freeze({
+    outline: Object.freeze({
+        elementKey: 'outline',
+        resizerKey: 'outlineResizer',
+        toggleKey: 'outlineToggle',
+        widthProperty: '--outline-width',
+        defaultWidth: MARKDOWN_READER_OUTLINE_WIDTH_DEFAULT,
+        minWidth: MARKDOWN_READER_OUTLINE_WIDTH_MIN,
+        maxWidth: MARKDOWN_READER_OUTLINE_WIDTH_MAX,
+        resizeDirection: 1,
+        resizeClass: 'is-resizing-outline',
+        collapsedClass: 'is-outline-collapsed',
+        resizeLabelKey: 'viewer.outlineResize',
+        collapseLabelKey: 'viewer.outlineCollapse',
+        expandLabelKey: 'viewer.outlineExpand',
+        collapseIcon: LUCIDE_ICONS.chevronLeft,
+        expandIcon: LUCIDE_ICONS.chevronRight,
+    }),
+    notes: Object.freeze({
+        elementKey: 'notes',
+        resizerKey: 'notesResizer',
+        toggleKey: 'notesToggle',
+        widthProperty: '--notes-width',
+        defaultWidth: MARKDOWN_READER_NOTES_WIDTH_DEFAULT,
+        minWidth: MARKDOWN_READER_NOTES_WIDTH_MIN,
+        maxWidth: MARKDOWN_READER_NOTES_WIDTH_MAX,
+        resizeDirection: -1,
+        resizeClass: 'is-resizing-notes',
+        collapsedClass: 'is-notes-collapsed',
+        resizeLabelKey: 'viewer.notesResize',
+        collapseLabelKey: 'viewer.notesCollapse',
+        expandLabelKey: 'viewer.notesExpand',
+        collapseIcon: LUCIDE_ICONS.chevronRight,
+        expandIcon: LUCIDE_ICONS.chevronLeft,
+    }),
+});
+export function createMarkdownTabView({
+    document,
+    model,
+    zotero,
+    stylesheetText = BUNDLED_MARKDOWN_STYLES,
+    editorFactory = createInlineMarkdownEditor,
+    localization = createLocalization(),
+    readerFont = MARKDOWN_READER_FONT_DEFAULT,
+    readerFontSize = DEFAULT_READER_FONT_SIZE,
+    onReaderFontChange = null,
+    onReaderFontSizeChange = null,
+    readerLineHeight = MARKDOWN_READER_LINE_HEIGHT_DEFAULT,
+    readerWidth = MARKDOWN_READER_WIDTH_DEFAULT,
+    readerAlignment = MARKDOWN_READER_ALIGNMENT_DEFAULT,
+    onReaderLineHeightChange = null,
+    onReaderWidthChange = null,
+    onReaderAlignmentChange = null,
+    readerSourcePeek = MARKDOWN_READER_SOURCE_PEEK_DEFAULT,
+    // The hint names this platform's history chord; the reader accepts both.
+    navigationShortcuts = navigationShortcutLabels(),
+    onReaderSourcePeekChange = null,
+    sourcePeekDelay = SOURCE_PEEK_DELAY_MS,
+    readingPositionDelay = READING_POSITION_SAVE_DELAY_MS,
+    // The layout the reader left in the last tab, and where to report a
+    // change the reader makes. Responsive collapsing is not reported.
+    panelLayout = null,
+    onPanelLayoutChange = null,
+}) {
+    return new MarkdownTabView({
+        document,
+        model,
+        zotero,
+        stylesheetText,
+        editorFactory,
+        localization,
+        readerFont,
+        readerFontSize,
+        onReaderFontChange,
+        onReaderFontSizeChange,
+        readerLineHeight,
+        readerWidth,
+        readerAlignment,
+        onReaderLineHeightChange,
+        onReaderWidthChange,
+        onReaderAlignmentChange,
+        readerSourcePeek,
+        navigationShortcuts,
+        onReaderSourcePeekChange,
+        sourcePeekDelay,
+        readingPositionDelay,
+        panelLayout,
+        onPanelLayoutChange,
+    });
+}
+
+class MarkdownTabView {
+    constructor({
+        document,
+        model,
+        zotero,
+        stylesheetText,
+        editorFactory,
+        localization,
+        readerFont,
+        readerFontSize,
+        onReaderFontChange,
+        onReaderFontSizeChange,
+        readerLineHeight,
+        readerWidth,
+        readerAlignment,
+        onReaderLineHeightChange,
+        onReaderWidthChange,
+        onReaderAlignmentChange,
+        readerSourcePeek,
+        navigationShortcuts,
+        onReaderSourcePeekChange,
+        sourcePeekDelay,
+        readingPositionDelay,
+        panelLayout,
+        onPanelLayoutChange,
+    }) {
+        this.localization = localization;
+        this.t = localization.t.bind(localization);
+        if (!document?.createElementNS) {
+            throw new Error(this.t('error.markdownViewUnavailable'));
+        }
+        if (!stylesheetText) {
+            throw new Error(this.t('error.markdownStylesUnavailable'));
+        }
+
+        this.document = document;
+        this.ownerWindow = document.defaultView || globalThis;
+        this.zotero = zotero;
+        this.model = model;
+        this.readerFont = normalizeMarkdownReaderFont(readerFont);
+        this.readerFontSize = normalizeMarkdownReaderFontSize(readerFontSize);
+        this.onReaderFontChange = onReaderFontChange;
+        this.onReaderFontSizeChange = onReaderFontSizeChange;
+        this.readerLineHeight = normalizeMarkdownReaderLineHeight(
+            readerLineHeight
+        );
+        this.readerWidth = normalizeMarkdownReaderWidth(readerWidth);
+        this.readerAlignment = normalizeMarkdownReaderAlignment(
+            readerAlignment
+        );
+        this.onReaderLineHeightChange = onReaderLineHeightChange;
+        this.onReaderWidthChange = onReaderWidthChange;
+        this.onReaderAlignmentChange = onReaderAlignmentChange;
+        this.readerSourcePeek = normalizeMarkdownReaderSourcePeek(
+            readerSourcePeek
+        );
+        this.navigationShortcuts = navigationShortcuts;
+        this.onReaderSourcePeekChange = onReaderSourcePeekChange;
+        this.sourcePeekDelay = Number.isFinite(sourcePeekDelay)
+            ? Math.max(0, sourcePeekDelay)
+            : SOURCE_PEEK_DELAY_MS;
+        this.readingPositionDelay = Number.isFinite(readingPositionDelay)
+            ? Math.max(0, readingPositionDelay)
+            : READING_POSITION_SAVE_DELAY_MS;
+        this.renderedAssets = undefined;
+        this.assetURLs = new Map();
+        this.restoredFigureURLs = new Map();
+        this.restoredFigureCrops = new Map();
+        this.cropPendingFigures = undefined;
+        this.renderedPendingFigures = undefined;
+        this.renderedMarkdown = undefined;
+        this.renderedRenderMode = null;
+        this.renderedTranslationView = 'original';
+        this.renderedTranslationBlockRanges = [];
+        this.fragmentIndex = new Map();
+        // Whole-document analyses are the dominant cost of a render on a long
+        // paper, and switching reading mode replaces the CodeMirror document,
+        // which invalidates every cache keyed on `state.doc`. Keying them on
+        // the Markdown string instead keeps the three views of one paper warm.
+        this.analysisCache = createMarkdownAnalysisCache();
+        this.renderedLocalizationLanguage = null;
+        this.renderedActionLabelSignature = null;
+        this.renderedDocumentLayerInputs = null;
+        this.outlineListRendered = false;
+        this.renderedSnapshotHTML = undefined;
+        this.renderedSnapshotAssets = undefined;
+        this.snapshotURLs = new Map();
+        this.documentActionBusy = null;
+        this.destroyed = false;
+        this.actionStatusTimer = null;
+        this.warningToastSignature = null;
+        this.warningToastTimer = null;
+        this.correctionUndoTimer = null;
+        this.correctionUndoBlockID = null;
+        this.navigationBackAvailable = false;
+        this.navigationForwardAvailable = false;
+        this.searchNavigationRecorded = false;
+        this.responsiveResizeObserver = null;
+        this.toolbarResizeObserver = null;
+        // A narrow reading pane folds the Save and export button into the
+        // document actions menu; see syncExportPlacement.
+        this.exportActionsCompact = false;
+        this.exportActionsOpen = false;
+        this.documentActionsOpen = false;
+        this.githubReposOpen = false;
+        this.githubRepositories = [];
+        this.readerFontOptionsOpen = false;
+        this.readerFontOptionsContext = '';
+        this.typographyOpen = false;
+        this.translationLanguagesOpen = false;
+        this.translationLanguageSignature = '';
+        this.translationReaderFonts = new Map();
+        this.activeNavigationOffset = 0;
+        this.renderedCacheKey = '';
+        this.didRestorePersistedPosition = false;
+        this.readingPositionTimer = null;
+        this.readingFocusTimer = null;
+        this.lastPersistedReadingSignature = '';
+        this.renderedSourceMap = [];
+        this.sourcePeekTimer = null;
+        this.sourcePeekMicrotask = false;
+        this.sourcePeekGeneration = 0;
+        this.sourcePeekKey = '';
+        this.sourcePeekLocation = null;
+        this.focusMode = false;
+        this.focusModeRestore = null;
+        this.outlineSegment = OUTLINE_SEGMENT_HEADINGS;
+        this.outlineMarkdown = '';
+        this.outlineSourceRanges = null;
+        this.outlineChromeRanges = [];
+        this.outlineHeadingLevels = 'inferred';
+        this.outlinePdfOutline = [];
+        this.renderedChromeRanges = [];
+        this.deferredRenderModel = null;
+        this.documentSearchOpen = false;
+        this.documentSearchQuery = '';
+        this.documentSearchComposing = false;
+        this.documentSearchResult = { matches: [], truncated: false };
+        this.documentSearchActiveIndex = -1;
+        this.noteListFilter = createEmptyNoteListFilter();
+        this.noteListItemID = null;
+        this.noteNavigationOffsets = [];
+        this.noteSearchComposing = false;
+        this.landmarkItems = null;
+        this.shortcutsPanelOpen = false;
+        this.shortcutsPanelRestoreFocus = null;
+        this.displayedAnnotationOverlay = null;
+        this.displayedMarkdownLength = 0;
+        this.activeTranslationFailureID = null;
+        this.listeners = [];
+        const initialPanelLayout = normalizeMarkdownReaderPanelLayout(
+            panelLayout || {}
+        );
+        this.onPanelLayoutChange = typeof onPanelLayoutChange === 'function'
+            ? onPanelLayoutChange
+            : null;
+        this.outlineSegment = initialPanelLayout.outlineSegment;
+        this.notesColumnAvailable = false;
+        this.zoteroNotesAdapter = null;
+        this.paperReferencesBridge = null;
+        this.rightSidebarTab = 'notes';
+        this.rightSidebarCounts = { references: null, citedBy: null };
+        this.sideReaderActive = false;
+        this.sideReaderPreviousNotesState = null;
+        this.sidePanels = Object.fromEntries(
+            Object.entries(SIDE_PANEL_CONFIG).map(([name, config]) => [
+                name,
+                {
+                    ...config,
+                    visible: initialPanelLayout[name].visible,
+                    width: initialPanelLayout[name].width,
+                    resize: null,
+                },
+            ])
+        );
+        this.responsivePanels = Object.fromEntries(
+            Object.keys(SIDE_PANEL_CONFIG).map(name => [name, {
+                autoCollapsed: false,
+                userOverride: false,
+            }])
+        );
+
+        this.host = this.createElement('div', {
+            class: 'mktero-tab-host',
+            role: 'region',
+            'aria-label': this.t('viewer.label'),
+        });
+        Object.assign(this.host.style, {
+            display: 'block',
+            width: '100%',
+            height: '100%',
+            minWidth: '0',
+            minHeight: '0',
+            overflow: 'hidden',
+        });
+        if (!this.host.attachShadow) {
+            throw new Error(this.t('error.shadowRootUnavailable'));
+        }
+
+        this.root = this.createLayoutRoot();
+        this.mount = this.host.attachShadow({ mode: 'open' });
+        this.mount.appendChild(this.createStylesheet(stylesheetText));
+        this.elements = this.createContent();
+        this.mount.appendChild(this.elements.view);
+        this.zoteroNotesPanel = createZoteroNotesPanel({
+            document: this.document,
+            host: this.host,
+            aside: this.elements.notesBody,
+            translate: this.t,
+            onStateChange: () => this.syncZoteroNotesState(),
+            onEditorClose: () => this.scheduleReadingSurfaceFocus(),
+            onError: error => this.reportNotesFailure(error),
+        });
+        this.referencesPanel = createReferencesPanel({
+            document: this.document,
+            container: this.elements.referencesBody,
+            translate: this.t,
+            onCountsChange: counts => {
+                this.rightSidebarCounts = counts || { references: null, citedBy: null };
+                this.syncRightSidebarTabs();
+            },
+            onOpenReferenceBeside: match => this.openReferenceBeside(match),
+            onOpenBulkReferences: state => this.openBulkReferencesModal(state),
+            onFetchBook: (provider, ref) => this.model.onFetchBook?.(provider, ref),
+            bookFetchers: this.model.bookFetchers || null,
+        });
+        this.sideReaderPanel = createSideReaderPanel({
+            document: this.document,
+            localization: this.localization,
+            onClose: () => this.closeSideReader(),
+            onOpenFullTab: match => this.model.onOpenMatchFullTab?.(match),
+            onOpenPDF: match => this.model.onOpenMatchPDF?.(match),
+            onShowInLibrary: match => this.model.onOpenReferenceMatch?.(match),
+            onRetryPDF: match => this.model.onOpenReferenceMatch?.(match),
+            onImport: match => this.importFromSideReader(match),
+            onFetchBook: (provider, ref) => this.model.onFetchBook?.(provider, ref),
+            bookFetchers: this.model.bookFetchers || null,
+            onOpenLink: href => this.openLink(href),
+        });
+        this.elements.sideReaderBody?.appendChild?.(this.sideReaderPanel.element);
+        this.bulkReferencesModal = createBulkReferencesModal({
+            document: this.document,
+            localization: this.localization,
+            onImportOne: (entry, options) => this.model.onImportReference?.(entry, options),
+            onCompleted: ({ statusByEntryID }) => {
+                this.referencesPanel?.applyBulkStatusUpdates?.(statusByEntryID);
+            },
+        });
+        this.elements.view?.appendChild?.(this.bulkReferencesModal.element);
+        this.syncOutlineSegmentButtons();
+        for (const name of Object.keys(SIDE_PANEL_CONFIG)) {
+            this.setSidePanelWidth(name, this.sidePanels[name].width);
+            this.setSidePanelVisibility(name, this.sidePanels[name].visible, {
+                source: 'restore',
+            });
+        }
+        this.syncZoteroNotesAdapter(model);
+        this.syncPaperReferencesAdapter(model);
+        this.syncRightSidebarTabs();
+        this.confirmationDialog = createConfirmationDialog({
+            document: this.document,
+            parent: this.elements.view,
+        });
+        this.setReaderFont(this.readerFont);
+        this.setReaderFontSize(this.readerFontSize);
+        this.setReaderLineHeight(this.readerLineHeight);
+        this.setReaderWidth(this.readerWidth);
+        this.setReaderAlignment(this.readerAlignment);
+        this.syncSourcePeekToggle();
+        this.editor = editorFactory({
+            document: this.document,
+            parent: this.elements.editorHost,
+            initialMarkdown: '',
+            analysisCache: this.analysisCache,
+            resolveImageURL: source => this.resolveImageURL(source),
+            resolveRestoredFigureURL: figure => (
+                this.resolveRestoredFigureURL(figure)
+            ),
+            openLink: href => this.openLink(href),
+            createMarkdownAnnotation: (annotation, selectionContext) => (
+                this.createMarkdownAnnotation(annotation, selectionContext)
+            ),
+            changeAnnotationColor: (annotationID, color) => (
+                this.changeAnnotationColor(annotationID, color)
+            ),
+            updateAnnotationComment: (annotationID, comment) => (
+                this.updateAnnotationComment(annotationID, comment)
+            ),
+            deleteAnnotation: annotationID => (
+                this.deleteAnnotation(annotationID)
+            ),
+            copySourcedMarkdown: target => this.copySourcedMarkdown(target),
+            // Only a platform that can lose a copy offers the clipboard read
+            // (bootstrap: Windows). Elsewhere the reader copies as before.
+            deliverCopy: this.canDeliverReaderCopy(model)
+                ? request => this.deliverReaderCopy(request)
+                : null,
+            isCopyDeliveryActive: () => this.isCopyDeliveryActive(),
+            onCopyDeliveryFailed: () => this.reportCopyDeliveryFailure(),
+            onCopyDeliveryError: error => this.zotero?.logError?.(error),
+            copyCode: typeof model?.onCopyCode === 'function'
+                ? (code, options) => this.copyCode(code, options)
+                : null,
+            translateSelection: typeof model?.onTranslateSelection === 'function'
+                ? (
+                    text,
+                    selectionContext,
+                    { onTextDelta } = {},
+                ) => this.model.onTranslateSelection({
+                    text,
+                    onTextDelta,
+                })
+                : null,
+            cancelSelectionTranslation:
+                typeof model?.onCancelSelectionTranslation === 'function'
+                    ? () => this.model.onCancelSelectionTranslation()
+                    : null,
+            shouldAutoTranslateSelection:
+                typeof model?.shouldAutoTranslateSelection === 'function'
+                    ? () => this.model.shouldAutoTranslateSelection() === true
+                    : null,
+            copySelectionTranslation:
+                typeof model?.onCopySelectionTranslation === 'function'
+                    ? text => this.model.onCopySelectionTranslation(text)
+                    : null,
+            openSourceLocation: location => this.openSourceLocation(location),
+            openAnnotationInPDF: annotationID => (
+                this.openAnnotationInPDF(annotationID)
+            ),
+            addToNoteState: annotation => this.addToNoteState(annotation),
+            addAnnotationToNote: annotationID => (
+                this.addAnnotationToNote(annotationID)
+            ),
+            addSelectionToNote: (annotation, selectionContext) => (
+                this.addSelectionToNote(annotation, selectionContext)
+            ),
+            onSourceNavigationError: error => this.zotero?.logError?.(error),
+            onAnnotationActionError: (messageKey, error) => (
+                this.reportAnnotationActionFailure(messageKey, error)
+            ),
+            onViewportChange: offset => {
+                this.syncActiveNavigation(offset);
+                this.schedulePersistedReadingPosition();
+            },
+            onNavigationBackChange: available => {
+                this.navigationBackAvailable = Boolean(available);
+                this.syncNavigationBack();
+            },
+            onNavigationForwardChange: available => {
+                this.navigationForwardAvailable = Boolean(available);
+                this.syncNavigationBack();
+            },
+            onScrollProgress: progress => this.setReadingProgress(progress),
+            sourceItemID: this.model.sourceItemID,
+            onListReferenceLibraries: options => (
+                this.model.onListReferenceLibraries?.({
+                    ...options,
+                    sourceItemID: this.model.sourceItemID,
+                })
+            ),
+            onGetReferenceStatus: (target, options) => (
+                this.model.onGetReferenceStatus?.(target, options)
+            ),
+            onSearchReferenceMetadata: (target, options) => (
+                this.model.onSearchReferenceMetadata?.(target, options)
+            ),
+            onImportReference: (target, options) => (
+                this.model.onImportReference?.(target, options)
+            ),
+            onOpenReferenceMatch: match => (
+                this.model.onOpenReferenceMatch?.(match)
+            ),
+            onOpenReferenceBeside: match => this.openReferenceBeside(match),
+            onSubscribeReferenceUpdates: listener => (
+                this.model.onSubscribeReferenceUpdates?.(listener)
+            ),
+            onCommitCorrection: correction => (
+                this.commitCorrection(correction)
+            ),
+            onRestoreCorrection: blockID => (
+                this.restoreCorrection(blockID)
+            ),
+            onCorrectionError: error => this.reportCorrectionError(error),
+            onActiveCorrectionChange: active => {
+                if (active || !this.deferredRenderModel) return;
+                const model = this.deferredRenderModel;
+                this.deferredRenderModel = null;
+                this.render(model);
+            },
+            localization: this.localization,
+        });
+        this.syncOutline('');
+        this.syncNotes(createEmptyAnnotationOverlay(), 0);
+        this.bindActions();
+    }
+
+    render(model = this.model) {
+        this.model = model;
+        const elements = this.elements;
+        this.syncLocalization();
+        this.syncZoteroNotesAdapter(model);
+        this.syncPaperReferencesAdapter(model);
+        if (model.status !== 'ready' || model.renderMode === 'html') {
+            this.clearCorrectionUndo();
+        }
+        const loadingView = createLoadingPresentation(model, this.t);
+        const showContent = model.status === 'ready' || loadingView.preserveContent;
+
+        elements.progress.hidden = !loadingView.visible;
+        elements.progress.value = loadingView.progress || 0;
+        elements.loading.hidden = !loadingView.visible;
+        const modalLoading = loadingView.visible && loadingView.preserveContent;
+        elements.loading.classList.toggle('loading-state--modal', modalLoading);
+        elements.workspace.inert = modalLoading;
+        elements.content.setAttribute('aria-busy', String(loadingView.visible));
+        elements.error.hidden = model.status !== 'error';
+        elements.errorMessage.textContent = model.error || '';
+        this.syncWarningToast([
+            ...(model.warnings || []),
+            ...(model.translationError && model.translationStatus !== 'partial'
+                ? [model.translationError]
+                : []),
+        ], {
+            persistent: Boolean(model.warningAction),
+        });
+        this.syncContentVisibility(showContent);
+        this.syncDocumentActions(model, loadingView);
+        this.syncCorrectionBanner(model, loadingView);
+        this.syncErrorActions(model);
+        this.syncWarningActions(model);
+
+        if (loadingView.visible) {
+            elements.loadingTitle.textContent = loadingView.title;
+            elements.loadingDetail.textContent = loadingView.detail;
+            elements.loadingProgressLabel.textContent = loadingView.progressLabel;
+            elements.loadingHint.textContent = loadingView.hint;
+            elements.loadingProgress.value = loadingView.progress;
+            if (!loadingView.preserveContent) {
+                this.syncRetainedFigureCrops(null);
+                this.revokeAssetURLs();
+                this.renderedPendingFigures = null;
+                this.editor.setDocument({
+                    markdown: '',
+                    annotationOverlay: createEmptyAnnotationOverlay(),
+                    sourceMap: [],
+                });
+                this.renderedMarkdown = '';
+                this.renderedChromeRanges = [];
+                elements.readingLayout.classList.remove('is-comparing');
+                this.renderedRenderMode = 'markdown';
+                this.renderedTranslationBlockRanges = [];
+                this.fragmentIndex = new Map();
+                this.syncOutline('');
+                this.syncNotes(createEmptyAnnotationOverlay(), 0);
+                this.renderedSourceMap = [];
+                this.hideSourcePeek();
+                this.closeDocumentSearch({ restoreFocus: false });
+            }
+            this.editor.setCorrectionState?.({
+                enabled: false,
+                blocks: model.editableBlocks || [],
+                correctedBlockIDs: model.correctedBlockIDs || [],
+            });
+            return;
+        }
+
+        if (model.status === 'ready') {
+            if (model.renderMode === 'html') {
+                elements.readingLayout.hidden = true;
+                elements.snapshotHost.hidden = false;
+                this.renderedMarkdown = undefined;
+                this.renderedChromeRanges = [];
+                elements.readingLayout.classList.remove('is-comparing');
+                this.renderedRenderMode = 'html';
+                this.renderedTranslationBlockRanges = [];
+                this.fragmentIndex = new Map();
+                this.syncSnapshot();
+                this.syncOutline('');
+                this.syncNotes(createEmptyAnnotationOverlay(), 0);
+                this.renderedSourceMap = [];
+                this.hideSourcePeek();
+                this.closeDocumentSearch({ restoreFocus: false });
+                this.editor.setCorrectionState?.({ enabled: false });
+                return;
+            }
+            elements.readingLayout.hidden = false;
+            elements.snapshotHost.hidden = true;
+            const translatedView = hasAvailableTranslation(model)
+                && model.translationView === 'translated';
+            const comparisonView = hasAvailableTranslation(model)
+                && model.translationView === 'compare';
+            elements.primaryPane.setAttribute(
+                'aria-label',
+                this.t(comparisonView
+                    ? 'ai.translationView.compare'
+                    : translatedView
+                        ? 'ai.translationView.translated'
+                        : 'ai.translationView.original')
+            );
+            const translationLanguage = normalizedTranslationLanguage(
+                model.translationTargetLanguage
+            );
+            if (translatedView && translationLanguage) {
+                elements.primaryPane.setAttribute('lang', translationLanguage);
+            }
+            else {
+                elements.primaryPane.removeAttribute('lang');
+            }
+            const markdown = translatedView
+                ? model.translatedMarkdown || ''
+                : comparisonView
+                    ? model.comparisonMarkdown || ''
+                    : model.markdown || '';
+            // Figure restoration republishes the whole Markdown as each
+            // figure finishes. Applying that while a block is open replaces
+            // the caret and the unsaved text.
+            if (this.editor.hasActiveCorrection?.()) {
+                this.deferredRenderModel = model;
+                return;
+            }
+            // A translation progress update republishes the same document
+            // with only the progress fields moved, and switching reading mode
+            // back to a view the reader just left republishes a document that
+            // is already on screen. Everything below rebuilds the whole
+            // reading surface, so it runs only when an input the document
+            // layer depends on actually changed identity.
+            const documentLayerInputs = collectDocumentLayerInputs(
+                model,
+                markdown,
+                translatedView,
+                comparisonView
+            );
+            const documentLayerUnchanged = sameIdentityList(
+                this.renderedDocumentLayerInputs,
+                documentLayerInputs
+            );
+            this.renderedDocumentLayerInputs = documentLayerInputs;
+            let documentChanged = false;
+            let translationAnchor = null;
+            let restoreAnchor = null;
+            if (!documentLayerUnchanged) {
+                const figureViews = computeDocumentFigures(this.analysisCache, markdown, {
+                    figureMap: model.figureMap,
+                    viewRanges: model.translationBlockRanges,
+                    viewKind: translatedView ? 'translation' : comparisonView ? 'comparison' : 'original',
+                });
+                documentChanged = this.renderedRenderMode !== 'markdown'
+                    || this.renderedMarkdown !== markdown;
+                const previousTranslationView = this.renderedTranslationView;
+                const previousTranslationBlockRanges =
+                    this.renderedTranslationBlockRanges;
+                translationAnchor = documentChanged
+                    && this.renderedMarkdown !== undefined
+                    && this.activeNavigationOffset > 0
+                    ? createTranslationReadingPositionAnchor(
+                        this.activeNavigationOffset,
+                        previousTranslationView,
+                        previousTranslationBlockRanges
+                    )
+                    : null;
+                restoreAnchor = !translationAnchor && documentChanged
+                    && this.renderedMarkdown !== undefined
+                    && this.activeNavigationOffset > 0
+                    ? createMarkdownReadingPositionAnchor(
+                        this.renderedMarkdown,
+                        this.activeNavigationOffset
+                    )
+                    : null;
+                const annotationOverlay = translatedView
+                    ? createEmptyAnnotationOverlay()
+                    : comparisonView
+                        ? mapAnnotationOverlayToComparison(
+                            model.annotationOverlay,
+                            model.translationBlockRanges
+                        )
+                        : model.annotationOverlay || createEmptyAnnotationOverlay();
+                const sourceMap = translatedView
+                    ? []
+                    : comparisonView
+                        ? mapSourceMapToComparison(
+                            model.sourceMap,
+                            model.translationBlockRanges
+                        )
+                        : Array.isArray(model.sourceMap) ? model.sourceMap : [];
+                const nextPendingFigures = model.pendingFigureAssets instanceof Map
+                    ? model.pendingFigureAssets
+                    : null;
+                const pendingFiguresReplaced = nextPendingFigures
+                    !== this.renderedPendingFigures;
+                this.syncRetainedFigureCrops(nextPendingFigures);
+                const assetsChanged = this.syncAssetURLs();
+                elements.readingLayout.classList.toggle(
+                    'is-comparing',
+                    comparisonView
+                );
+                const sourceChromeRanges = computeVisibleChromeRanges(
+                    this.analysisCache,
+                    model.markdown || markdown,
+                    {
+                        storedRanges: model.chromeRanges,
+                        itemTitle: model.title,
+                    }
+                );
+                const editorChromeRanges = translatedView
+                    ? []
+                    : comparisonView
+                        ? mapChromeRangesToComparison(
+                            sourceChromeRanges,
+                            model.translationBlockRanges
+                        )
+                        : sourceChromeRanges;
+                this.renderedChromeRanges = editorChromeRanges;
+                this.editor.setDocument({
+                    markdown,
+                    annotationOverlay,
+                    sourceMap,
+                    figureViews,
+                    ...(model.pendingFigureAssets instanceof Map
+                        ? { pendingFigures: model.pendingFigureAssets }
+                        : {}),
+                    chromeRanges: editorChromeRanges,
+                    documentTitle: translatedView || comparisonView
+                        ? ''
+                        : model.title,
+                    sourceActionRanges: translatedView
+                        ? []
+                        : comparisonView
+                            ? (model.translationBlockRanges || []).flatMap(
+                                range => Number.isSafeInteger(
+                                    range?.comparisonSourceFrom
+                                ) && Number.isSafeInteger(
+                                    range?.comparisonSourceTo
+                                ) && range.comparisonSourceTo
+                                    > range.comparisonSourceFrom
+                                    ? [{
+                                        from: range.comparisonSourceFrom,
+                                        to: range.comparisonSourceTo,
+                                    }]
+                                    : []
+                            )
+                            : null,
+                    translationRanges: comparisonView
+                        ? (model.comparisonTranslationRanges || []).map(range => ({
+                            ...range,
+                            ...(translationLanguage
+                                ? { language: translationLanguage }
+                                : {}),
+                        }))
+                        : [],
+                    translationFailures: createVisibleTranslationFailures(
+                        model,
+                        translatedView,
+                        comparisonView
+                    ),
+                    translationPairs: createVisibleTranslationPairs(
+                        model,
+                        translatedView,
+                        comparisonView
+                    ),
+                });
+                if (pendingFiguresReplaced) this.replayRetainedFigures();
+                this.renderedPendingFigures = nextPendingFigures;
+                const correctionAnnotationRanges = collectMatchedAnnotationRanges(
+                    model.annotationOverlay
+                );
+                this.editor.setCorrectionState?.({
+                    enabled: Boolean(model.correctionMode)
+                        && !translatedView
+                        && !comparisonView,
+                    blocks: protectEditableBlocksWithAnnotations(
+                        model.editableBlocks,
+                        correctionAnnotationRanges
+                    ),
+                    correctedBlockIDs: model.correctedBlockIDs || [],
+                    annotationRanges: correctionAnnotationRanges,
+                });
+                this.renderedMarkdown = markdown;
+                this.renderedSourceMap = sourceMap;
+                this.renderedRenderMode = 'markdown';
+                this.renderedTranslationView = translationViewName(
+                    translatedView,
+                    comparisonView
+                );
+                this.renderedTranslationBlockRanges = Array.isArray(
+                    model.translationBlockRanges
+                ) ? model.translationBlockRanges.map(range => ({ ...range })) : [];
+                this.fragmentIndex = computeMarkdownFragmentIndex(
+                    this.analysisCache,
+                    markdown
+                );
+                this.syncOutline(
+                    comparisonView ? model.markdown || '' : markdown,
+                    comparisonView ? model.comparisonSourceRanges : null,
+                    translatedView ? NO_OUTLINE_RANGES : sourceChromeRanges,
+                    translatedView && !comparisonView ? NO_OUTLINE_RANGES : model.pdfOutline,
+                    comparisonView
+                        ? computeDocumentFigures(
+                            this.analysisCache,
+                            model.markdown,
+                            { figureMap: model.figureMap }
+                        )
+                        : figureViews,
+                    translatedView ? '' : model.title,
+                    // A translation keeps the source headings but not their
+                    // producer's leveling guarantees.
+                    !translatedView || comparisonView
+                        ? outlineHeadingLevels(model.documentStructure)
+                        : 'inferred'
+                );
+                this.syncNotes(annotationOverlay, markdown.length);
+                if (assetsChanged) this.editor.refreshRendering();
+            }
+            const previousCacheKey = this.renderedCacheKey || '';
+            const nextCacheKey = typeof model.cacheKey === 'string'
+                ? model.cacheKey
+                : '';
+            const conversionIdentityChanged = Boolean(
+                previousCacheKey
+                && nextCacheKey
+                && previousCacheKey !== nextCacheKey
+            );
+            this.renderedCacheKey = nextCacheKey;
+            // Annotation-only updates republish the same document. Rebuilding
+            // A republished result can carry a new cache key for the very same
+            // document. There is nothing to restore in that case: the reader is
+            // already looking at the content, and re-applying the saved position
+            // (or scrolling to the top) would move the view for no reason.
+            if (conversionIdentityChanged) {
+                this.lastPersistedReadingSignature = '';
+                if (!documentChanged) {
+                    this.didRestorePersistedPosition = true;
+                }
+                else if (Number.isFinite(model.restoreReadingOffset)) {
+                    this.restoreReadingPosition(model.restoreReadingOffset);
+                    this.didRestorePersistedPosition = true;
+                }
+                else {
+                    this.didRestorePersistedPosition = false;
+                    this.restoreReadingPosition(0);
+                }
+            }
+            else if (translationAnchor) {
+                const position = resolveTranslationReadingPosition(
+                    translationAnchor,
+                    this.renderedTranslationView,
+                    model.translationBlockRanges
+                );
+                if (position !== null) this.restoreReadingPosition(position);
+            }
+            else if (restoreAnchor) {
+                this.restoreReadingPosition(
+                    resolveMarkdownReadingPosition(markdown, restoreAnchor)
+                );
+            }
+            else if (!this.didRestorePersistedPosition
+                && Number.isFinite(model.restoreReadingOffset)) {
+                this.restoreReadingPosition(model.restoreReadingOffset);
+                this.didRestorePersistedPosition = true;
+            }
+            this.revealRequestedMarkdown();
+            if (this.documentSearchOpen) {
+                this.runDocumentSearch({
+                    keepIndex: true,
+                    reveal: false,
+                });
+            }
+            return;
+        }
+
+    }
+
+    destroy() {
+        if (this.destroyed) return;
+        // The open correction is saved first. While the main window closes,
+        // its timer functions can throw; saving the reading position may then
+        // fail, but that must not keep the correction or the rest of the
+        // teardown from running.
+        this.flushPendingCorrection();
+        try {
+            this.flushPersistedReadingPosition();
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+        this.destroyed = true;
+        this.cancelReadingSurfaceFocus();
+        this.landmarkItems = null;
+        this.shortcutsPanelOpen = false;
+        this.shortcutsPanelRestoreFocus = null;
+        this.analysisCache.clear();
+        this.renderedDocumentLayerInputs = null;
+        this.clearDocumentActionStatus();
+        this.clearWarningToast();
+        this.clearCorrectionUndo();
+        if (this.sourcePeekTimer != null) {
+            this.ownerWindow.clearTimeout?.(this.sourcePeekTimer);
+        }
+        this.sourcePeekTimer = null;
+        this.sourcePeekMicrotask = false;
+        this.sourcePeekGeneration += 1;
+        this.hideSourcePeek();
+        try {
+            this.model.onDisposeSourcePeek?.();
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+        for (const { element, type, listener, options } of this.listeners) {
+            element.removeEventListener(type, listener, options);
+        }
+        this.listeners = [];
+        this.responsiveResizeObserver?.disconnect?.();
+        this.responsiveResizeObserver = null;
+        this.toolbarResizeObserver?.disconnect?.();
+        this.toolbarResizeObserver = null;
+        this.zoteroNotesPanel?.destroy();
+        this.referencesPanel?.destroy?.();
+        this.sideReaderPanel?.destroy();
+        this.bulkReferencesModal?.destroy?.();
+        this.confirmationDialog.destroy();
+        this.editor?.destroy();
+        this.revokeAssetURLs();
+        this.revokeSnapshotURLs();
+        this.root.remove?.();
+    }
+
+    openSourceLocation(location) {
+        if (typeof this.model.onOpenSourceInPDF !== 'function') {
+            throw new Error('PDF source navigation is unavailable');
+        }
+        return this.model.onOpenSourceInPDF(location);
+    }
+
+    openAnnotationInPDF(annotationID) {
+        if (typeof this.model.onOpenAnnotationInPDF !== 'function') {
+            throw new Error('PDF annotation navigation is unavailable');
+        }
+        return this.model.onOpenAnnotationInPDF(annotationID);
+    }
+
+    copySourcedMarkdown(target) {
+        if (typeof this.model.onCopySourcedMarkdown !== 'function') {
+            throw new Error('Sourced Markdown copy is unavailable');
+        }
+        const sourceTarget = this.model.translationView === 'compare'
+            ? mapComparisonTargetToSource(
+                target,
+                this.model.translationBlockRanges
+            )
+            : target;
+        if (!sourceTarget) {
+            throw new Error('A reliable PDF source is unavailable');
+        }
+        return this.model.onCopySourcedMarkdown(sourceTarget);
+    }
+
+    // `options.html` is an optional rich copy of the same content (a table
+    // or a formula), so a paste into a Zotero note keeps its structure.
+    copyCode(code, options) {
+        if (typeof this.model.onCopyCode !== 'function') {
+            throw new Error('Code copy is unavailable');
+        }
+        return options === undefined
+            ? this.model.onCopyCode(code)
+            : this.model.onCopyCode(code, options);
+    }
+
+    canDeliverReaderCopy(model = this.model) {
+        return typeof model?.onReadClipboard === 'function'
+            && typeof model?.onWriteClipboard === 'function';
+    }
+
+    // The editor reaches the system clipboard through the model so its own
+    // module stays free of Zotero. A write may carry the copy's note HTML.
+    deliverReaderCopy({ action, text, html } = {}) {
+        if (!this.canDeliverReaderCopy()) {
+            throw new Error('Clipboard delivery is unavailable');
+        }
+        if (action === 'read') return this.model.onReadClipboard();
+        if (action === 'write') {
+            return html
+                ? this.model.onWriteClipboard(text, { html })
+                : this.model.onWriteClipboard(text);
+        }
+        throw new Error('Clipboard request is unavailable');
+    }
+
+    // A delivery stops once the reader is no longer here: the window lost
+    // focus, or a field or another frame took the keyboard. Writing then
+    // could replace something the reader copied somewhere else.
+    isCopyDeliveryActive() {
+        if (this.destroyed) return false;
+        if (this.document.hasFocus?.() === false) return false;
+        const active = this.document.activeElement;
+        if (!active || active === this.host) return true;
+        return !isExternalTextFocus(active);
+    }
+
+    // The selection popup closed while its highlight was saving, so it can
+    // no longer show the failure itself. Uses the toolbar status, which a
+    // render does not clear, so the message stays for its timeout.
+    reportAnnotationActionFailure(messageKey, error) {
+        if (error) this.zotero?.logError?.(error);
+        if (this.destroyed || !this.elements?.actionStatus) return;
+        this.setDocumentActionStatus(messageKey || 'annotation.actionFailed', {
+            dismissAfter: true,
+        });
+    }
+
+    // Uses the toolbar status, which a render does not clear, so the message
+    // stays for its timeout.
+    reportCopyDeliveryFailure() {
+        if (this.destroyed || !this.elements?.actionStatus) return;
+        this.setDocumentActionStatus('viewer.copyFailed', {
+            dismissAfter: true,
+        });
+    }
+
+    // Window capture phase, like the history chord: the chord counts
+    // wherever focus is in this window, except in a field or another frame,
+    // where Ctrl/Cmd+C belongs to that control.
+    handleCopyShortcut(event) {
+        if (this.destroyed || typeof this.editor?.watchCopyShortcut !== 'function') {
+            return;
+        }
+        if (!isCopyShortcut(event, { isMac: this.zotero?.isMac === true })) return;
+        if (!this.isMarkdownTabForeground()) return;
+        if (this.shortcutBlockedByForeignFocus(event)) return;
+        this.editor.watchCopyShortcut();
+    }
+
+    // A copy or cut that did not come from this reader replaced the
+    // clipboard. A delivery still running here must not write over it.
+    // A copy inside another frame (a note, the PDF) may never reach this
+    // window listener; isCopyDeliveryActive() stops the delivery then,
+    // because the frame holds the keyboard before any write.
+    cancelForeignCopyDelivery(event) {
+        if (this.destroyed) return;
+        const path = event.composedPath?.() || [];
+        if (path.includes(this.host)) return;
+        this.editor?.cancelCopyDelivery?.();
+    }
+
+    async changeAnnotationColor(annotationID, color) {
+        const annotation = findOverlayAnnotation(
+            this.model.annotationOverlay,
+            annotationID
+        );
+        if (isMarkdownAnnotation(annotation)) {
+            if (typeof this.model.onUpdateMarkdownAnnotation !== 'function') {
+                throw new Error('Markdown annotation changes are unavailable');
+            }
+            const saved = await this.model.onUpdateMarkdownAnnotation(
+                annotationID,
+                annotationUpdate(annotation, { color })
+            );
+            this.replaceVisibleAnnotation(annotationID, saved || {
+                ...annotation,
+                color,
+            });
+            return;
+        }
+        if (typeof this.model.onChangeAnnotationColor !== 'function') {
+            throw new Error('PDF annotation color changes are unavailable');
+        }
+        const reached = await this.model.onChangeAnnotationColor(
+            annotationID,
+            color
+        );
+        // A cross-page highlight is recolored on every page part it reached.
+        for (const id of reachedAnnotationIDs(reached, annotationID)) {
+            this.model.annotationOverlay = mapAnnotationOverlay(
+                this.model.annotationOverlay,
+                id,
+                annotation => ({ ...annotation, color })
+            );
+        }
+        this.render(this.model);
+    }
+
+    async deleteAnnotation(annotationID) {
+        const annotation = findOverlayAnnotation(
+            this.model.annotationOverlay,
+            annotationID
+        );
+        if (isMarkdownAnnotation(annotation)) {
+            if (typeof this.model.onDeleteMarkdownAnnotation !== 'function') {
+                throw new Error('Markdown annotation deletion is unavailable');
+            }
+            await this.model.onDeleteMarkdownAnnotation(annotationID);
+            this.removeVisibleAnnotation(annotationID);
+            return;
+        }
+        if (typeof this.model.onDeleteAnnotation !== 'function') {
+            throw new Error('PDF annotation deletion is unavailable');
+        }
+        const reached = await this.model.onDeleteAnnotation(annotationID);
+        for (const id of reachedAnnotationIDs(reached, annotationID)) {
+            this.model.annotationOverlay = filterAnnotationOverlay(
+                this.model.annotationOverlay,
+                id
+            );
+        }
+        this.render(this.model);
+    }
+
+    async createMarkdownAnnotation(annotation, selectionContext) {
+        if (typeof this.model.onCreateMarkdownAnnotation !== 'function') {
+            throw new Error('Markdown annotation creation is unavailable');
+        }
+        const draft = await this.prepareMarkdownAnnotationDraft(
+            annotation,
+            selectionContext
+        );
+        const saved = await this.model.onCreateMarkdownAnnotation(draft);
+        this.model.annotationOverlay = appendMatchedAnnotation(
+            this.model.annotationOverlay,
+            saved
+        );
+        this.render(this.model);
+        return saved;
+    }
+
+    // A Markdown selection as a PDF locator draft: the original-text ranges,
+    // the page hint, the OCR region, and the quote context. Highlights and
+    // "Add to Note" locate a selection the same way.
+    async prepareMarkdownAnnotationDraft(annotation, selectionContext) {
+        if (this.model.translationView === 'translated') {
+            throw new Error('Markdown annotations require original text');
+        }
+        if (this.model.translationView === 'compare'
+            && selectionContext?.side !== 'source') {
+            throw new Error('Markdown annotations require original text');
+        }
+        const mappedAnnotation = this.model.translationView === 'compare'
+            ? mapComparisonAnnotationToSource(
+                annotation,
+                this.model.translationBlockRanges
+            )
+            : annotation;
+        const sourceAnnotation = mappedAnnotation
+            && markdownAnnotationRangeMatchesSource(
+                this.model.markdown,
+                mappedAnnotation.ranges,
+                mappedAnnotation.text
+            )
+            ? mappedAnnotation
+            // New Markdown was published after the selection was read, for
+            // example while a draft note was open. Find the text again.
+            : await relocateMarkdownAnnotation(
+                this.model.markdown,
+                mappedAnnotation || annotation
+            );
+        if (!sourceAnnotation
+            || !String(sourceAnnotation.text || '').trim()
+            || !markdownAnnotationRangeMatchesSource(
+                this.model.markdown,
+                sourceAnnotation.ranges,
+                sourceAnnotation.text
+            )) {
+            throw new Error('Markdown annotations require original text');
+        }
+        // The store keeps a bounded number of ranges. Refuse here rather than
+        // save a highlight whose ranges no longer cover its text.
+        assertMarkdownAnnotationSegmentLimit(sourceAnnotation.ranges);
+        const pdfPageIndexHint = resolvePDFPageIndexHint(
+            this.model.sourceMap,
+            sourceAnnotation?.ranges?.[0],
+            String(this.model.markdown || '').length
+        );
+        const textQuote = createMarkdownAnnotationTextQuote(
+            this.model.markdown,
+            sourceAnnotation.ranges,
+            this.model.chromeRanges
+        );
+        // A selection that contains a whole mapped block (for example a display
+        // equation whose LaTeX does not survive the PDF text layer) records that
+        // block's OCR region as a locator fallback.
+        const pdfRegion = resolveSourceMapRegion(
+            this.model.sourceMap,
+            sourceAnnotation?.ranges?.[0],
+            String(this.model.markdown || '').length
+        );
+        const draft = {
+            ...sourceAnnotation,
+            ...(pdfPageIndexHint === null ? {} : { pdfPageIndexHint }),
+            ...(pdfRegion ? { pdfRegion } : {}),
+            ...(textQuote ? { textQuote } : {}),
+        };
+        return draft;
+    }
+
+    // The model's `zoteroNotes` is the tab's notes bridge. It is fixed for a
+    // tab, but the PDF it resolves can arrive later (a saved snapshot learns
+    // its source PDF after it opens), so a new source refreshes the list.
+    syncZoteroNotesAdapter(model = this.model) {
+        if (!this.zoteroNotesPanel) return;
+        const adapter = typeof model?.zoteroNotes?.list === 'function'
+            ? model.zoteroNotes
+            : null;
+        const sourceKey = String(model?.sourceItemID ?? '');
+        if (adapter !== this.zoteroNotesAdapter) {
+            this.zoteroNotesAdapter = adapter;
+            this.zoteroNotesSourceKey = sourceKey;
+            this.zoteroNotesPanel.setAdapter(adapter);
+            this.setNotesColumnAvailable(Boolean(adapter || this.paperReferencesBridge));
+            return;
+        }
+        if (adapter && sourceKey !== this.zoteroNotesSourceKey) {
+            this.zoteroNotesSourceKey = sourceKey;
+            void this.zoteroNotesPanel.refresh();
+        }
+    }
+
+    syncPaperReferencesAdapter(model = this.model) {
+        if (!this.referencesPanel) return;
+        const bridge = typeof model?.paperReferencesBridge?.load === 'function'
+            ? model.paperReferencesBridge
+            : null;
+        const sourceKey = String(model?.sourceItemID ?? '');
+        const changed = bridge !== this.paperReferencesBridge || sourceKey !== this.referencesSourceKey;
+        this.paperReferencesBridge = bridge;
+        this.referencesSourceKey = sourceKey;
+        this.setNotesColumnAvailable(Boolean(this.zoteroNotesAdapter || bridge));
+        if (changed) {
+            this.referencesPanel.setBridge(bridge, sourceKey);
+            if (!bridge && this.rightSidebarTab !== 'notes') {
+                this.rightSidebarTab = 'notes';
+            }
+            this.syncRightSidebarTabs();
+        }
+        if (bridge && this.rightSidebarTab !== 'notes') {
+            void this.referencesPanel.ensureLoaded({ markdown: model?.markdown || '' });
+        }
+    }
+
+    openReferenceBeside(match) {
+        if (!match || !this.sideReaderPanel) return;
+        if (!this.sideReaderActive) {
+            this.sideReaderPreviousNotesState = {
+                visible: Boolean(this.sidePanels.notes.visible),
+                width: this.sidePanels.notes.width,
+                tab: this.rightSidebarTab,
+            };
+        }
+        this.sideReaderActive = true;
+        const hostWidth = this.host?.clientWidth
+            || this.ownerWindow?.innerWidth
+            || 1200;
+        const targetWidth = Math.max(
+            this.sidePanels.notes.width,
+            Math.min(560, Math.round(hostWidth * 0.44))
+        );
+        this.sidePanels.notes.visible = true;
+        this.renderSidePanelVisibility('notes');
+        this.elements?.notes?.style?.setProperty?.('--notes-width', `${targetWidth}px`);
+        this.syncRightSidebarTabs();
+        void this.sideReaderPanel.openMatch(match, this.model?.onLoadSideReader);
+    }
+
+    openBulkReferencesModal(state = {}) {
+        if (!this.bulkReferencesModal) return;
+        this.bulkReferencesModal.open({
+            references: state.references || [],
+            citedBy: state.citedBy || [],
+            paperTitle: this.model?.title || '',
+            sourceItemID: this.model?.sourceItemID ?? this.model?.itemID ?? null,
+            targetLibraryID: state.defaultLibraryID ?? null,
+            statusByEntryID: state.statusByEntryID || new Map(),
+            initialMode: state.mode || 'references',
+        });
+    }
+
+    async importFromSideReader(match) {
+        if (!match || typeof this.model?.onImportReference !== 'function') return null;
+        const result = await this.model.onImportReference(match, {
+            sourceItemID: this.model?.sourceItemID ?? this.model?.itemID ?? null,
+            relationKind: this.rightSidebarTab === 'citedBy' ? 'citedBy' : 'reference',
+            linkRelated: true,
+            addToSubcollection: true,
+            allowMetadataFallback: true,
+        });
+        if (result && match.id && this.referencesPanel) {
+            const map = new Map([[match.id, {
+                ...result,
+                relationLinked: Boolean(result?.relationLink?.relatedLinked || result?.relationLink?.collectionName),
+                collectionName: result?.relationLink?.collectionName || '',
+            }]]);
+            this.referencesPanel.applyBulkStatusUpdates?.(map);
+        }
+        return result;
+    }
+
+    closeSideReader() {
+        if (!this.sideReaderActive) return;
+        this.sideReaderActive = false;
+        this.sideReaderPanel?.close();
+        const prev = this.sideReaderPreviousNotesState;
+        this.sideReaderPreviousNotesState = null;
+        if (prev) {
+            this.sidePanels.notes.visible = prev.visible;
+            this.setSidePanelWidth('notes', prev.width);
+            this.rightSidebarTab = prev.tab;
+        }
+        this.renderSidePanelVisibility('notes');
+        this.syncRightSidebarTabs();
+    }
+
+    setRightSidebarTab(tab) {
+        const valid = ['notes', 'references', 'citedBy'].includes(tab) ? tab : 'notes';
+        if (!this.paperReferencesBridge && valid !== 'notes') return;
+        if (this.sideReaderActive) {
+            this.sideReaderActive = false;
+            this.sideReaderPanel?.close();
+            const prev = this.sideReaderPreviousNotesState;
+            this.sideReaderPreviousNotesState = null;
+            if (prev) this.setSidePanelWidth('notes', prev.width);
+        }
+        this.rightSidebarTab = valid;
+        if (valid === 'references' || valid === 'citedBy') {
+            this.referencesPanel?.setMode(valid);
+            void this.referencesPanel?.ensureLoaded({ markdown: this.model?.markdown || '' });
+        }
+        this.syncRightSidebarTabs();
+    }
+
+    syncRightSidebarTabs() {
+        const hasRefs = Boolean(this.paperReferencesBridge);
+        const sideReaderOpen = Boolean(this.sideReaderActive);
+        const tabsBar = this.elements?.rightSidebarTabs;
+        if (!tabsBar) return;
+        tabsBar.hidden = sideReaderOpen || !hasRefs;
+        const effectiveTab = hasRefs ? this.rightSidebarTab : 'notes';
+        const labelKeys = {
+            notes: 'references.tabNotes',
+            references: 'references.tabReferences',
+            citedBy: 'references.tabCitedBy',
+        };
+        for (const button of this.elements.rightSidebarTabButtons || []) {
+            const key = button.getAttribute('data-sidebar-tab');
+            const selected = key === effectiveTab;
+            button.setAttribute('aria-selected', selected ? 'true' : 'false');
+            let label = this.t(labelKeys[key] || 'references.tabNotes');
+            if (key === 'references' && Number.isSafeInteger(this.rightSidebarCounts?.references)) {
+                label = `${label} (${this.rightSidebarCounts.references})`;
+            }
+            else if (key === 'citedBy' && Number.isSafeInteger(this.rightSidebarCounts?.citedBy)) {
+                label = `${label} (${this.rightSidebarCounts.citedBy})`;
+            }
+            button.textContent = label;
+        }
+        if (this.elements.notesBody) {
+            this.elements.notesBody.hidden = sideReaderOpen || effectiveTab !== 'notes';
+        }
+        if (this.elements.referencesBody) {
+            this.elements.referencesBody.hidden = sideReaderOpen || effectiveTab === 'notes';
+        }
+        if (this.elements.sideReaderBody) {
+            this.elements.sideReaderBody.hidden = !sideReaderOpen;
+        }
+    }
+
+    // Without a notes bridge (the browser preview, a test, a PDF that is
+    // gone) the right column and its edge are not shown at all.
+    setNotesColumnAvailable(available) {
+        const next = Boolean(available);
+        if (next === this.notesColumnAvailable) return;
+        this.notesColumnAvailable = next;
+        this.renderSidePanelVisibility('notes');
+    }
+
+    syncZoteroNotesState() {
+        const panel = this.zoteroNotesPanel;
+        if (!panel || !this.elements?.annotationsNoteButton) return;
+        this.elements.annotationsNoteButton.hidden = !panel.canCreateFromAnnotations;
+        this.elements.annotationsToolbar.hidden = this.elements.notesCount.hidden
+            && !panel.canCreateFromAnnotations;
+        for (const button of this.elements.notesList.querySelectorAll(
+            '.markdown-note-add-to-note'
+        )) {
+            this.syncAddToNoteButton(button);
+        }
+    }
+
+    syncAddToNoteButton(button, annotation = findOverlayAnnotation(
+        this.displayedAnnotationOverlay || this.model.annotationOverlay,
+        button.getAttribute('data-annotation-id')
+    )) {
+        const state = this.addToNoteState(annotation);
+        button.hidden = state.status === 'hidden';
+        button.setAttribute('aria-disabled', state.status === 'enabled' ? 'false' : 'true');
+        const label = this.t(state.status === 'enabled'
+            ? 'notes.addToNote'
+            : state.reasonKey || 'notes.addToNote');
+        button.setAttribute('aria-label', label);
+        button.setAttribute('title', label);
+    }
+
+    // Whether "Add to Note" can take this annotation (or, without one, a
+    // Markdown selection) right now: hidden when the tab has no notes column,
+    // disabled with a reason, or enabled. A disabled control stays focusable
+    // and explains itself when used, since a disabled button shows no tooltip.
+    addToNoteState(annotation = null) {
+        const panel = this.zoteroNotesPanel;
+        if (!panel?.available) return { status: 'hidden' };
+        if (annotation && isMarkdownAnnotation(annotation)) {
+            return { status: 'disabled', reasonKey: 'notes.addToNoteNotInPDF' };
+        }
+        if (!panel.canInsert) {
+            return { status: 'disabled', reasonKey: 'notes.addToNoteNeedsNote' };
+        }
+        return { status: 'enabled' };
+    }
+
+    async addAnnotationToNote(annotationID) {
+        const annotation = findOverlayAnnotation(
+            this.model.annotationOverlay,
+            annotationID
+        );
+        if (annotation && isMarkdownAnnotation(annotation)) {
+            throw noteBridgeError(
+                NOTE_ANNOTATION_NOT_IN_PDF,
+                'The annotation has not reached the PDF yet'
+            );
+        }
+        const panel = this.requireInsertableNote();
+        const adapter = this.zoteroNotesAdapter;
+        const annotations = await adapter.annotationsForNote([annotationID]);
+        await panel.insertAnnotations(annotations, {
+            segmentsFor: json => this.noteSegmentsForAnnotationKey(json?.id),
+        });
+    }
+
+    async addSelectionToNote(annotation, selectionContext) {
+        const panel = this.requireInsertableNote();
+        const draft = await this.prepareMarkdownAnnotationDraft(
+            annotation,
+            selectionContext
+        );
+        const annotations = await this.zoteroNotesAdapter.selectionForNote(draft);
+        // A passage split across pages is placed part by part from the PDF
+        // text, which says nothing of where its formulas are.
+        const segments = annotations.length === 1
+            ? this.noteSegmentsForRanges(draft.ranges)
+            : null;
+        await panel.insertAnnotations(annotations, {
+            segmentsFor: () => segments,
+        });
+    }
+
+    // The text and formulas the reader shows for Markdown `ranges`, for a
+    // note highlight, or null when the passage has no formula.
+    noteSegmentsForRanges(ranges) {
+        const markdown = String(this.model?.markdown || '');
+        const cache = this.analysisCache;
+        try {
+            return noteMathSegmentsForRanges(markdown, ranges, {
+                analyses: cache
+                    ? {
+                        citations: () => computeMarkdownCitations(cache, markdown),
+                        footnotes: () => computeMarkdownFootnotes(cache, markdown),
+                    }
+                    : null,
+            });
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+            return null;
+        }
+    }
+
+    // The note segments of the PDF annotation `key`, from where the reader
+    // placed it in the Markdown. An annotation the reader could not place, or
+    // a local highlight, has none.
+    noteSegmentsForAnnotationKey(key) {
+        const matched = this.model?.annotationOverlay?.matched;
+        if (this.noteAnnotationIndex?.source !== matched) {
+            this.noteAnnotationIndex = {
+                source: matched,
+                byID: new Map((Array.isArray(matched) ? matched : [])
+                    .map(item => [String(item?.id || ''), item])),
+            };
+        }
+        const annotation = this.noteAnnotationIndex.byID.get(String(key || ''));
+        if (!annotation || isMarkdownAnnotation(annotation)) return null;
+        const segments = this.noteSegmentsForRanges(annotation.ranges);
+        if (!segments) return null;
+        // The PDF still stores the text from before formula subscripts were
+        // kept. The note accepts that text as this same passage.
+        const legacy = legacyMathEmphasisVisibleTextForRanges(
+            String(this.model?.markdown || ''),
+            annotation.ranges
+        );
+        if (legacy) segments.legacySavedText = legacy;
+        return segments;
+    }
+
+    requireInsertableNote() {
+        const panel = this.zoteroNotesPanel;
+        if (!panel?.available) {
+            throw new Error('Zotero notes are unavailable');
+        }
+        if (!panel.canInsert) {
+            throw noteBridgeError(NOTE_EDITOR_UNAVAILABLE, 'No note is open');
+        }
+        return panel;
+    }
+
+    async createNoteFromAnnotations() {
+        const panel = this.zoteroNotesPanel;
+        if (!panel?.canCreateFromAnnotations) return;
+        if (!this.sidePanels.notes.visible) {
+            this.setSidePanelVisibility('notes', true, { source: 'user' });
+        }
+        await panel.createFromAnnotations({
+            segmentsFor: key => this.noteSegmentsForAnnotationKey(key),
+        });
+    }
+
+    // An expected refusal (no open note, an annotation not in the PDF yet, a
+    // passage the PDF index cannot place) is explained, not logged.
+    reportNotesFailure(error, messageKey = 'notes.actionFailed') {
+        const expectedKey = ADD_TO_NOTE_ERROR_KEYS.get(error?.code);
+        if (error && !expectedKey) this.zotero?.logError?.(error);
+        if (this.destroyed || !this.elements?.actionStatus) return;
+        this.setDocumentActionStatus(expectedKey || messageKey, {
+            dismissAfter: true,
+        });
+    }
+
+    removeVisibleAnnotation(annotationID) {
+        this.model.annotationOverlay = filterAnnotationOverlay(
+            this.model.annotationOverlay,
+            annotationID
+        );
+        this.render(this.model);
+    }
+
+    async updateAnnotationComment(annotationID, comment) {
+        const annotation = findOverlayAnnotation(
+            this.model.annotationOverlay,
+            annotationID
+        );
+        if (isMarkdownAnnotation(annotation)) {
+            if (typeof this.model.onUpdateMarkdownAnnotation !== 'function') {
+                throw new Error('Markdown annotation changes are unavailable');
+            }
+            const saved = await this.model.onUpdateMarkdownAnnotation(
+                annotationID,
+                annotationUpdate(annotation, { comment })
+            );
+            this.replaceVisibleAnnotation(annotationID, saved || {
+                ...annotation,
+                comment,
+            });
+            return;
+        }
+        if (typeof this.model.onUpdateAnnotationComment !== 'function') {
+            throw new Error('PDF annotation comment changes are unavailable');
+        }
+        await this.model.onUpdateAnnotationComment(annotationID, comment);
+        this.model.annotationOverlay = mapAnnotationOverlay(
+            this.model.annotationOverlay,
+            annotationID,
+            annotation => ({ ...annotation, comment })
+        );
+        this.render(this.model);
+    }
+
+    replaceVisibleAnnotation(annotationID, annotation) {
+        this.model.annotationOverlay = mapAnnotationOverlay(
+            this.model.annotationOverlay,
+            annotationID,
+            () => annotation
+        );
+        this.render(this.model);
+    }
+
+    createStylesheet(stylesheetText) {
+        const style = this.createElement('style', {
+            'data-mktero-styles': 'embedded',
+        });
+        style.textContent = stylesheetText;
+        return style;
+    }
+
+    createLayoutRoot() {
+        if (!this.document.createXULElement) return this.host;
+        const root = this.document.createXULElement('vbox');
+        root.setAttribute('flex', '1');
+        Object.assign(root.style, {
+            width: '100%',
+            height: '100%',
+            minWidth: '0',
+            minHeight: '0',
+            overflow: 'hidden',
+        });
+        root.appendChild(this.host);
+        return root;
+    }
+
+    createContent() {
+        const initialLoading = createLoadingPresentation({
+            status: 'loading',
+            progress: 0,
+            preserveContent: false,
+        }, this.t);
+        const progress = this.createElement('progress', {
+            id: 'mktero-progress',
+            max: '100',
+            value: '0',
+        });
+        progress.hidden = true;
+        const warning = this.createElement('div', {
+            id: 'mktero-warning',
+            class: 'message warning',
+            role: 'status',
+            'aria-live': 'polite',
+            'aria-atomic': 'true',
+        });
+        warning.hidden = true;
+        const warningRow = this.createElement('div', {
+            class: 'message-warning-row',
+        });
+        const warningMessage = this.createElement('p', {
+            class: 'message-body',
+        });
+        const warningDismiss = this.createElement('button', {
+            id: 'mktero-warning-dismiss',
+            class: 'message-dismiss',
+            type: 'button',
+            'aria-label': this.t('viewer.dismissWarning'),
+            title: this.t('viewer.dismissWarning'),
+        });
+        warningDismiss.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.x,
+            { size: 14 }
+        ));
+        appendChildren(warningRow, warningMessage, warningDismiss);
+        const warningActions = this.createElement('div', {
+            class: 'message-actions',
+        });
+        const warningSettings = this.createElement('button', {
+            id: 'mktero-warning-settings',
+            class: 'message-action',
+            type: 'button',
+            'aria-label': this.t('viewer.openSettings'),
+            title: this.t('viewer.openSettings'),
+        }, this.t('viewer.openSettings'));
+        warningSettings.hidden = true;
+        appendChildren(warningActions, warningSettings);
+        appendChildren(warning, warningRow, warningActions);
+        const error = this.createElement('div', {
+            id: 'mktero-error',
+            class: 'message error',
+            role: 'alert',
+            'aria-live': 'assertive',
+        });
+        error.hidden = true;
+        const errorMessage = this.createElement('p', {
+            class: 'message-body',
+        });
+        const errorActions = this.createElement('div', {
+            class: 'message-actions',
+        });
+        const errorRetry = this.createElement('button', {
+            id: 'mktero-error-retry',
+            class: 'message-action message-action--primary',
+            type: 'button',
+            'aria-label': this.t('viewer.retryConversion'),
+            title: this.t('viewer.retryConversion'),
+        });
+        errorRetry.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.refreshCw,
+            {
+                className: 'message-action-icon',
+                size: 15,
+            }
+        ));
+        errorRetry.appendChild(this.createElement(
+            'span',
+            { class: 'message-action-label' },
+            this.t('viewer.retryConversion')
+        ));
+        const errorSettings = this.createElement('button', {
+            id: 'mktero-error-settings',
+            class: 'message-action',
+            type: 'button',
+            'aria-label': this.t('viewer.openSettings'),
+            title: this.t('viewer.openSettings'),
+        }, this.t('viewer.openSettings'));
+        const errorReport = this.createElement('button', {
+            id: 'mktero-error-report',
+            class: 'message-action',
+            type: 'button',
+            'aria-label': this.t('diagnostics.actionAria'),
+            title: this.t('diagnostics.actionAria'),
+        });
+        errorReport.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.bug,
+            {
+                className: 'message-action-icon',
+                size: 15,
+            }
+        ));
+        errorReport.appendChild(this.createElement(
+            'span',
+            { class: 'message-action-label' },
+            this.t('diagnostics.action')
+        ));
+        appendChildren(errorActions, errorRetry, errorSettings, errorReport);
+        appendChildren(error, errorMessage, errorActions);
+        const spinner = createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.loaderCircle,
+            {
+                className: 'loading-spinner',
+                size: 38,
+            }
+        );
+        const loadingTitle = this.createElement(
+            'h2',
+            { id: 'mktero-loading-title' },
+            initialLoading.title
+        );
+        const loadingDetail = this.createElement(
+            'p',
+            { id: 'mktero-loading-detail' },
+            initialLoading.detail
+        );
+        const progressHeadingLabel = this.createElement(
+            'span',
+            {},
+            this.t('loading.progress')
+        );
+        const loadingProgressLabel = this.createElement(
+            'strong',
+            { id: 'mktero-loading-progress-label' },
+            initialLoading.progressLabel
+        );
+        const loadingProgressHeading = this.createElement(
+            'div',
+            { class: 'loading-progress-heading' }
+        );
+        appendChildren(
+            loadingProgressHeading,
+            progressHeadingLabel,
+            loadingProgressLabel
+        );
+        const loadingProgress = this.createElement('progress', {
+            id: 'mktero-loading-progress',
+            max: '100',
+            value: '0',
+        });
+        const loadingHint = this.createElement(
+            'p',
+            { id: 'mktero-loading-hint', class: 'loading-hint' },
+            initialLoading.hint
+        );
+        const loadingContent = this.createElement('div', { class: 'loading-content' });
+        appendChildren(
+            loadingContent,
+            loadingTitle,
+            loadingDetail,
+            loadingProgressHeading,
+            loadingProgress,
+            loadingHint
+        );
+        const loading = this.createElement('section', {
+            id: 'mktero-loading',
+            class: 'loading-state',
+            role: 'status',
+            'aria-live': 'polite',
+            'aria-atomic': 'true',
+        });
+        const loadingCard = this.createElement('div', { class: 'loading-card' });
+        appendChildren(loadingCard, spinner, loadingContent);
+        appendChildren(loading, loadingCard);
+
+        const editorHost = this.createElement('div', {
+            id: 'mktero-editor',
+            class: 'markdown-editor-host',
+        });
+        const primaryPane = this.createElement('section', {
+            class: 'markdown-reading-pane markdown-reading-pane--original',
+            'data-comparison-pane': 'original',
+            'aria-label': this.t('ai.translationView.original'),
+        });
+        primaryPane.appendChild(editorHost);
+        const readingLayout = this.createElement('div', {
+            class: 'markdown-reading-layout',
+        });
+        readingLayout.appendChild(primaryPane);
+        const readingProgressBar = this.createElement('div', {
+            class: 'markdown-reading-progress-bar',
+        });
+        const readingProgress = this.createElement('div', {
+            class: 'markdown-reading-progress',
+            role: 'progressbar',
+            'aria-label': this.t('viewer.readingProgress'),
+            'aria-valuemin': '0',
+            'aria-valuemax': '100',
+            'aria-valuenow': '0',
+        });
+        readingProgress.hidden = true;
+        readingProgress.appendChild(readingProgressBar);
+        readingLayout.appendChild(readingProgress);
+        const sourcePeekImage = this.createElement('img', {
+            class: 'markdown-source-peek-image',
+            alt: '',
+            draggable: 'false',
+        });
+        const sourcePeekCaption = this.createElement('span', {
+            class: 'markdown-source-peek-caption',
+        });
+        const sourcePeek = this.createElement('button', {
+            id: 'mktero-source-peek',
+            class: 'markdown-source-peek',
+            type: 'button',
+            hidden: 'true',
+            'aria-label': this.t('viewer.sourcePeekOpen'),
+            title: this.t('viewer.sourcePeekOpen'),
+        });
+        appendChildren(sourcePeek, sourcePeekImage, sourcePeekCaption);
+        const focusExit = this.createElement('button', {
+            id: 'mktero-focus-exit',
+            class: 'markdown-focus-exit',
+            type: 'button',
+            'aria-label': this.t('viewer.focusModeExit'),
+            title: this.t('viewer.focusModeExit'),
+        });
+        focusExit.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.minimize2,
+            {
+                className: 'markdown-focus-exit-icon',
+                size: 16,
+            }
+        ));
+        const snapshotHost = this.createElement('div', {
+            id: 'mktero-snapshot',
+            class: 'markdown-snapshot-host',
+            tabindex: '0',
+        });
+        snapshotHost.hidden = true;
+        const documentActions = this.createDocumentActions();
+        readingLayout.appendChild(documentActions.documentSearchPanel);
+        const shortcutsPanel = this.createShortcutsPanel();
+        // The peek floats over the reading area, below the toolbar. Anchoring
+        // it to the editor would place it over the toolbar and its dropdowns,
+        // which live in the toolbar's own stacking context.
+        readingLayout.appendChild(sourcePeek);
+        // The banner is the visible exit from correction mode. Its message is
+        // the live region; the button sits outside it so a change of the
+        // saved-correction count does not re-announce the button label.
+        const correctionBanner = this.createElement('div', {
+            class: 'markdown-correction-banner',
+        });
+        correctionBanner.hidden = true;
+        const correctionBannerMessage = this.createElement('span', {
+            class: 'markdown-correction-banner-message',
+            role: 'status',
+            'aria-live': 'polite',
+        });
+        const correctionFinish = this.createElement('button', {
+            id: 'mktero-correction-finish',
+            class: 'markdown-correction-finish',
+            type: 'button',
+        }, this.t('revision.finish'));
+        appendChildren(
+            correctionBanner,
+            correctionBannerMessage,
+            correctionFinish
+        );
+        const correctionUndo = this.createElement('div', {
+            class: 'markdown-correction-undo',
+            role: 'status',
+            'aria-live': 'polite',
+            'aria-atomic': 'true',
+        });
+        const correctionUndoMessage = this.createElement(
+            'span',
+            { class: 'markdown-correction-undo-message' }
+        );
+        const correctionUndoButton = this.createElement('button', {
+            class: 'markdown-correction-undo-button',
+            type: 'button',
+            'aria-label': this.t('revision.undoDeleteLabel'),
+            title: this.t('revision.undoDeleteLabel'),
+        }, this.t('revision.undoDelete'));
+        appendChildren(correctionUndo, correctionUndoMessage, correctionUndoButton);
+        correctionUndo.hidden = true;
+        documentActions.toolbar.appendChild(focusExit);
+        const editorSection = this.createElement('section', {
+            class: 'markdown-editor',
+            'aria-label': this.t('viewer.readOnly'),
+        });
+        appendChildren(
+            editorSection,
+            documentActions.toolbar,
+            correctionBanner,
+            documentActions.translationProgress,
+            readingLayout,
+            correctionUndo,
+            snapshotHost
+        );
+        const outlineTitle = this.createElement('h2', {
+            class: 'markdown-outline-title',
+        });
+        outlineTitle.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.fileText,
+            { className: 'markdown-panel-title-icon', size: 16 }
+        ));
+        const outlineTitleLabel = this.createElement(
+            'span',
+            { class: 'markdown-panel-title-label' },
+            this.t('viewer.outlineTitle')
+        );
+        outlineTitle.appendChild(outlineTitleLabel);
+        const outlineSegmentButtons = OUTLINE_SEGMENTS.map(segment => (
+            this.createOutlineSegmentButton(
+                segment,
+                OUTLINE_SEGMENT_LABEL_KEYS[segment]
+            )
+        ));
+        const outlineSegments = this.createElement('div', {
+            class: 'markdown-outline-segments',
+            role: 'tablist',
+            'aria-label': this.t('viewer.outlineSections'),
+        });
+        appendChildren(outlineSegments, ...outlineSegmentButtons);
+        const outlineHeader = this.createElement('div', {
+            class: 'markdown-outline-header',
+        });
+        appendChildren(outlineHeader, outlineTitle, outlineSegments);
+        const outlineList = this.createElement('ol', {
+            id: 'mktero-outline-list',
+            class: 'markdown-outline-list',
+            role: 'tabpanel',
+            'aria-labelledby': 'mktero-outline-segment-headings',
+        });
+
+        // The paper's annotations, the third segment of the left column, as
+        // in the Zotero PDF reader's sidebar.
+        const notesCount = this.createElement('span', {
+            class: 'markdown-notes-count',
+        });
+        notesCount.hidden = true;
+        const notesSearchInput = this.createElement('input', {
+            id: 'mktero-notes-search',
+            class: 'markdown-notes-search-input',
+            type: 'search',
+            autocomplete: 'off',
+            autocorrect: 'off',
+            spellcheck: 'false',
+            'aria-label': this.t('viewer.notesSearch'),
+            placeholder: this.t('viewer.notesSearchPlaceholder'),
+        });
+        const notesSearch = this.createElement('div', {
+            class: 'markdown-notes-search',
+        });
+        notesSearch.appendChild(notesSearchInput);
+        notesSearch.hidden = true;
+        const annotationsNoteButton = this.createElement('button', {
+            class: 'markdown-annotations-note-button',
+            type: 'button',
+            'aria-label': this.t('notes.fromAnnotations'),
+            title: this.t('notes.fromAnnotations'),
+        });
+        annotationsNoteButton.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.notebookPen,
+            { className: 'markdown-annotations-note-icon', size: 15 }
+        ));
+        annotationsNoteButton.hidden = true;
+        const annotationsToolbar = this.createElement('div', {
+            class: 'markdown-annotations-toolbar',
+        });
+        appendChildren(
+            annotationsToolbar,
+            notesSearch,
+            notesCount,
+            annotationsNoteButton
+        );
+        const notesFilters = this.createElement('div', {
+            class: 'markdown-notes-filters',
+        });
+        notesFilters.hidden = true;
+        const notesHeader = this.createElement('div', {
+            class: 'markdown-notes-header',
+        });
+        appendChildren(notesHeader, annotationsToolbar, notesFilters);
+        const notesList = this.createElement('ol', {
+            class: 'markdown-notes-list',
+        });
+        const annotationsPanel = this.createElement('div', {
+            id: 'mktero-annotations',
+            class: 'markdown-annotations',
+            role: 'tabpanel',
+            'aria-labelledby': 'mktero-outline-segment-annotations',
+        });
+        appendChildren(annotationsPanel, notesHeader, notesList);
+        const outline = this.createElement('aside', {
+            id: 'mktero-outline',
+            class: 'markdown-outline',
+            'aria-label': this.t('viewer.outline'),
+        });
+        appendChildren(outline, outlineHeader, outlineList, annotationsPanel);
+        outline.style.setProperty(
+            '--outline-width',
+            `${this.sidePanels.outline.width}px`
+        );
+        const outlineControls = this.createSidePanelEdge('outline');
+
+        // The paper's Zotero notes + References/Cited By sidebar.
+        const notes = this.createElement('aside', {
+            id: 'mktero-notes',
+            class: 'markdown-notes',
+            'aria-label': this.t('viewer.notes'),
+        });
+        notes.style.setProperty(
+            '--notes-width',
+            `${this.sidePanels.notes.width}px`
+        );
+        const rightSidebarTabButtons = ['notes', 'references', 'citedBy'].map(tab => {
+            const button = this.createElement('button', {
+                class: 'mktero-right-sidebar-tab',
+                type: 'button',
+                role: 'tab',
+                'data-sidebar-tab': tab,
+                'aria-selected': tab === 'notes' ? 'true' : 'false',
+            });
+            button.addEventListener('click', () => this.setRightSidebarTab(tab));
+            return button;
+        });
+        const rightSidebarTabs = this.createElement('div', {
+            class: 'mktero-right-sidebar-tabs',
+            role: 'tablist',
+            'aria-label': this.t('references.sidebarTabs'),
+        });
+        rightSidebarTabs.hidden = true;
+        appendChildren(rightSidebarTabs, ...rightSidebarTabButtons);
+        const notesBody = this.createElement('div', {
+            class: 'mktero-right-sidebar-pane',
+        });
+        const referencesBody = this.createElement('div', {
+            class: 'mktero-right-sidebar-pane',
+        });
+        referencesBody.hidden = true;
+        const sideReaderBody = this.createElement('div', {
+            class: 'mktero-right-sidebar-pane',
+        });
+        sideReaderBody.hidden = true;
+        appendChildren(notes, rightSidebarTabs, notesBody, referencesBody, sideReaderBody);
+        const notesControls = this.createSidePanelEdge('notes');
+
+        const workspace = this.createElement('div', { class: 'markdown-workspace' });
+        workspace.hidden = true;
+        appendChildren(
+            workspace,
+            outline,
+            outlineControls.edge,
+            editorSection,
+            notesControls.edge,
+            notes
+        );
+        const content = this.createElement('main', {
+            id: 'mktero-content',
+            'aria-busy': 'true',
+        });
+        appendChildren(content, loading, workspace);
+
+        const view = this.createElement('div', { class: 'mktero-tab-view' });
+        appendChildren(view, progress, warning, error, content, shortcutsPanel.panel);
+        return {
+            view,
+            progress,
+            warning,
+            warningMessage,
+            warningDismiss,
+            warningSettings,
+            error,
+            errorMessage,
+            errorRetry,
+            errorSettings,
+            errorReport,
+            content,
+            loading,
+            loadingTitle,
+            loadingDetail,
+            progressHeadingLabel,
+            loadingProgress,
+            loadingProgressLabel,
+            loadingHint,
+            workspace,
+            outline,
+            outlineTitle,
+            outlineTitleLabel,
+            outlineSegments,
+            outlineSegmentButtons,
+            outlineList,
+            outlineResizer: outlineControls.resizer,
+            outlineToggle: outlineControls.toggle,
+            outlineEdge: outlineControls.edge,
+            annotationsPanel,
+            annotationsToolbar,
+            annotationsNoteButton,
+            notes,
+            rightSidebarTabs,
+            rightSidebarTabButtons,
+            notesBody,
+            referencesBody,
+            sideReaderBody,
+            notesHeader,
+            notesCount,
+            notesSearch,
+            notesSearchInput,
+            notesFilters,
+            notesList,
+            notesResizer: notesControls.resizer,
+            notesToggle: notesControls.toggle,
+            notesEdge: notesControls.edge,
+            readingLayout,
+            primaryPane,
+            editorHost,
+            snapshotHost,
+            correctionBanner,
+            correctionBannerMessage,
+            correctionFinish,
+            correctionUndo,
+            correctionUndoMessage,
+            correctionUndoButton,
+            editorActions: documentActions.toolbar,
+            readerResources: documentActions.readerResources,
+            citationGraphButton: documentActions.citationGraphButton,
+            githubRepos: documentActions.githubRepos,
+            githubReposButton: documentActions.githubReposButton,
+            githubReposMenu: documentActions.githubReposMenu,
+            sourcePeek,
+            sourcePeekImage,
+            sourcePeekCaption,
+            focusExit,
+            navigationBack: documentActions.navigationBack,
+            navigationForward: documentActions.navigationForward,
+            readingProgress,
+            readingProgressBar,
+            editorSection,
+            actionToggle: documentActions.toggle,
+            actionMenu: documentActions.menu,
+            actionGroups: documentActions.menuGroups,
+            outputActionGroup: documentActions.outputActionGroup,
+            exportActions: documentActions.exportActions,
+            exportToggle: documentActions.exportToggle,
+            exportIdleIcon: documentActions.exportIdleIcon,
+            exportBusyIcon: documentActions.exportBusyIcon,
+            exportMenu: documentActions.exportMenu,
+            reparse: documentActions.reparse,
+            reparseLabel: documentActions.reparseLabel,
+            correctionToggle: documentActions.correctionToggle,
+            correctionToggleLabel: documentActions.correctionToggleLabel,
+            retranslateDocument: documentActions.retranslateDocument,
+            retranslateDocumentLabel:
+                documentActions.retranslateDocumentLabel,
+            translateDocument: documentActions.translateDocument,
+            translateDocumentLabel: documentActions.translateDocumentLabel,
+            translationIdleIcon: documentActions.translationIdleIcon,
+            translationLoadingIcon: documentActions.translationLoadingIcon,
+            translationControls: documentActions.translationControls,
+            translationView: documentActions.translationView,
+            translationViewButtons: documentActions.translationViewButtons,
+            translationViewLabels: documentActions.translationViewLabels,
+            translationViewLabel: documentActions.translationViewLabel,
+            translatedViewLabel: documentActions.translatedViewLabel,
+            translationLanguageChevron:
+                documentActions.translationLanguageChevron,
+            translationLanguageOptions:
+                documentActions.translationLanguageOptions,
+            translationStatus: documentActions.translationStatus,
+            translationContext: documentActions.translationContext,
+            translationFailureNavigation:
+                documentActions.translationFailureNavigation,
+            translationFailurePosition:
+                documentActions.translationFailurePosition,
+            previousTranslationFailure:
+                documentActions.previousTranslationFailure,
+            nextTranslationFailure: documentActions.nextTranslationFailure,
+            restoreCorrections: documentActions.restoreCorrections,
+            restoreCorrectionsLabel: documentActions.restoreCorrectionsLabel,
+            saveSnapshot: documentActions.saveSnapshot,
+            saveSnapshotLabel: documentActions.saveSnapshotLabel,
+            exportMarkdown: documentActions.exportMarkdown,
+            exportMarkdownLabel: documentActions.exportMarkdownLabel,
+            exportObsidian: documentActions.exportObsidian,
+            exportObsidianLabel: documentActions.exportObsidianLabel,
+            openObsidian: documentActions.openObsidian,
+            openObsidianLabel: documentActions.openObsidianLabel,
+            exportEpub: documentActions.exportEpub,
+            exportEpubLabel: documentActions.exportEpubLabel,
+            reportProblem: documentActions.reportProblem,
+            reportProblemLabel: documentActions.reportProblemLabel,
+            readerControls: documentActions.readerControls,
+            readerFontSize: documentActions.readerFontSize,
+            readerFontSizeLabel: documentActions.readerFontSizeLabel,
+            readerFontDecrease: documentActions.readerFontDecrease,
+            readerFontIncrease: documentActions.readerFontIncrease,
+            readerFontValue: documentActions.readerFontValue,
+            readerFontFamily: documentActions.readerFontFamily,
+            readerFontFamilyLabel: documentActions.readerFontFamilyLabel,
+            readerFontTrigger: documentActions.readerFontTrigger,
+            readerFontCurrent: documentActions.readerFontCurrent,
+            readerFontOptions: documentActions.readerFontOptions,
+            documentSearchToggle: documentActions.documentSearchToggle,
+            sourcePeekToggle: documentActions.sourcePeekToggle,
+            sourcePeekLabel: documentActions.sourcePeekLabel,
+            focusToggle: documentActions.focusToggle,
+            typography: documentActions.typography,
+            typographyToggle: documentActions.typographyToggle,
+            typographyPanel: documentActions.typographyPanel,
+            readerLineHeightLabel: documentActions.readerLineHeightLabel,
+            readerLineHeightGroup: documentActions.readerLineHeightGroup,
+            readerWidthLabel: documentActions.readerWidthLabel,
+            readerWidthGroup: documentActions.readerWidthGroup,
+            readerAlignmentLabel: documentActions.readerAlignmentLabel,
+            readerAlignmentGroup: documentActions.readerAlignmentGroup,
+            translationProgress: documentActions.translationProgress,
+            translationProgressBar: documentActions.translationProgressBar,
+            documentSearchPanel: documentActions.documentSearchPanel,
+            shortcutsPanel: shortcutsPanel.panel,
+            shortcutsClose: shortcutsPanel.close,
+            documentSearchInput: documentActions.documentSearchInput,
+            documentSearchCount: documentActions.documentSearchCount,
+            documentSearchPrevious: documentActions.documentSearchPrevious,
+            documentSearchNext: documentActions.documentSearchNext,
+            documentSearchClose: documentActions.documentSearchClose,
+            actionStatus: documentActions.status,
+        };
+    }
+
+    createDocumentSearchControls() {
+        const toggle = this.createElement('button', {
+            id: 'mktero-document-search-toggle',
+            class: 'markdown-document-search-toggle',
+            type: 'button',
+            'aria-expanded': 'false',
+            'aria-controls': 'mktero-document-search-panel',
+            'aria-label': this.t('viewer.find'),
+            title: this.t('viewer.find'),
+        });
+        toggle.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.search,
+            {
+                className: 'markdown-document-search-icon',
+                size: 16,
+            }
+        ));
+        const input = this.createElement('input', {
+            id: 'mktero-document-search-input',
+            class: 'markdown-document-search-input',
+            type: 'search',
+            'aria-label': this.t('viewer.find'),
+            placeholder: this.t('viewer.findPlaceholder'),
+            autocomplete: 'off',
+            autocorrect: 'off',
+            spellcheck: 'false',
+        });
+        const count = this.createElement('span', {
+            class: 'markdown-document-search-count',
+            role: 'status',
+            'aria-live': 'polite',
+            'aria-atomic': 'true',
+        });
+        const previous = this.createElement('button', {
+            class: 'markdown-document-search-button',
+            type: 'button',
+            'aria-label': this.t('viewer.findPrevious'),
+            title: this.t('viewer.findPrevious'),
+        });
+        previous.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.chevronUp,
+            { size: 16 }
+        ));
+        const next = this.createElement('button', {
+            class: 'markdown-document-search-button',
+            type: 'button',
+            'aria-label': this.t('viewer.findNext'),
+            title: this.t('viewer.findNext'),
+        });
+        next.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.chevronDown,
+            { size: 16 }
+        ));
+        const close = this.createElement('button', {
+            class: 'markdown-document-search-button',
+            type: 'button',
+            'aria-label': this.t('viewer.findClose'),
+            title: this.t('viewer.findClose'),
+        });
+        close.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.x,
+            { size: 16 }
+        ));
+        const divider = this.createElement('span', {
+            class: 'markdown-document-search-divider',
+            role: 'separator',
+            'aria-orientation': 'vertical',
+        });
+        const panel = this.createElement('div', {
+            id: 'mktero-document-search-panel',
+            class: 'markdown-document-search-panel',
+            role: 'search',
+            'aria-label': this.t('viewer.find'),
+        });
+        panel.hidden = true;
+        appendChildren(panel, input, count, divider, previous, next, close);
+        return {
+            documentSearchToggle: toggle,
+            documentSearchPanel: panel,
+            documentSearchInput: input,
+            documentSearchCount: count,
+            documentSearchPrevious: previous,
+            documentSearchNext: next,
+            documentSearchClose: close,
+        };
+    }
+
+    navigationLabel(key, direction) {
+        return this.t(key, { shortcut: this.navigationShortcuts[direction] });
+    }
+
+    syncNavigationLabels() {
+        const labels = [
+            [this.elements.navigationBack, 'viewer.navigationBack', 'back'],
+            [
+                this.elements.navigationForward,
+                'viewer.navigationForward',
+                'forward',
+            ],
+        ];
+        for (const [element, key, direction] of labels) {
+            const label = this.navigationLabel(key, direction);
+            element.setAttribute('aria-label', label);
+            element.setAttribute('title', label);
+        }
+    }
+
+    createShortcutsPanel() {
+        const close = this.createElement('button', {
+            id: 'mktero-shortcuts-close',
+            class: 'mktero-shortcuts-close',
+            type: 'button',
+            'aria-label': this.t('viewer.shortcutsClose'),
+            title: this.t('viewer.shortcutsClose'),
+        });
+        close.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.x,
+            { size: 16 }
+        ));
+        const title = this.createElement(
+            'h2',
+            {
+                id: 'mktero-shortcuts-title',
+                class: 'mktero-shortcuts-title',
+            },
+            this.t('viewer.shortcutsTitle')
+        );
+        const groups = this.createElement('div', {
+            class: 'mktero-shortcuts-groups',
+        });
+        const dialog = this.createElement('div', {
+            class: 'mktero-shortcuts-dialog',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-labelledby': 'mktero-shortcuts-title',
+        });
+        const header = this.createElement('div', {
+            class: 'mktero-shortcuts-header',
+        });
+        appendChildren(header, title, close);
+        appendChildren(dialog, header, groups);
+        const backdrop = this.createElement('div', {
+            id: 'mktero-shortcuts-panel',
+            class: 'mktero-shortcuts-backdrop',
+        });
+        backdrop.hidden = true;
+        backdrop.appendChild(dialog);
+        this.listen(close, 'click', () => this.closeShortcutsPanel());
+        this.listen(backdrop, 'pointerdown', event => {
+            if (event.target === backdrop) this.closeShortcutsPanel();
+        });
+        return { panel: backdrop, close };
+    }
+
+    createDocumentActions() {
+        const backLabel = this.navigationLabel('viewer.navigationBack', 'back');
+        const forwardLabel = this.navigationLabel(
+            'viewer.navigationForward',
+            'forward'
+        );
+        const navigationBack = this.createElement('button', {
+            id: 'mktero-navigation-back',
+            class: 'markdown-reader-action markdown-reader-navigation-back',
+            type: 'button',
+            'aria-label': backLabel,
+            title: backLabel,
+            disabled: 'true',
+        });
+        const navigationForward = this.createElement('button', {
+            id: 'mktero-navigation-forward',
+            class: 'markdown-reader-action markdown-reader-navigation-forward',
+            type: 'button',
+            'aria-label': forwardLabel,
+            title: forwardLabel,
+            disabled: 'true',
+        });
+        navigationForward.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.arrowRight,
+            {
+                className: 'markdown-reader-action-icon',
+                size: 18,
+            }
+        ));
+        navigationBack.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.arrowLeft,
+            {
+                className: 'markdown-reader-action-icon',
+                size: 18,
+            }
+        ));
+        const toggle = this.createElement('button', {
+            id: 'mktero-document-actions',
+            class: 'markdown-reader-action markdown-reader-action--primary',
+            type: 'button',
+            'aria-expanded': 'false',
+            'aria-controls': 'mktero-document-action-menu',
+            'aria-haspopup': 'dialog',
+            'aria-label': this.t('viewer.documentActionsToggle'),
+            title: this.t('viewer.documentActionsToggle'),
+        });
+        toggle.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.moreHorizontal,
+            {
+                className: 'markdown-reader-action-icon',
+                size: 18,
+            }
+        ));
+        const menu = this.createElement('div', {
+            id: 'mktero-document-action-menu',
+            class: 'markdown-reader-action-menu',
+            role: 'dialog',
+            'aria-label': this.t('viewer.documentActions'),
+            'aria-hidden': 'true',
+        });
+        const readerFontDecrease = this.createElement('button', {
+            id: 'mktero-reader-font-decrease',
+            class: 'markdown-reader-font-button',
+            type: 'button',
+            'aria-label': this.t('viewer.textSizeDecrease'),
+            title: this.t('viewer.textSizeDecrease'),
+        }, 'A−');
+        const readerFontValue = this.createElement('output', {
+            id: 'mktero-reader-font-value',
+            class: 'markdown-reader-font-value',
+            'aria-live': 'polite',
+            'aria-atomic': 'true',
+        });
+        const readerFontIncrease = this.createElement('button', {
+            id: 'mktero-reader-font-increase',
+            class: 'markdown-reader-font-button',
+            type: 'button',
+            'aria-label': this.t('viewer.textSizeIncrease'),
+            title: this.t('viewer.textSizeIncrease'),
+        }, 'A+');
+        const readerFontControls = this.createElement('span', {
+            class: 'markdown-reader-font-controls',
+        });
+        appendChildren(
+            readerFontControls,
+            readerFontDecrease,
+            readerFontValue,
+            readerFontIncrease
+        );
+        const readerFontSizeLabel = this.createElement('span', {
+            id: 'mktero-reader-font-size-label',
+            class: 'markdown-typography-label',
+        }, this.t('viewer.textSize'));
+        const readerFontSize = this.createElement('div', {
+            class: 'markdown-reader-font-size',
+            role: 'group',
+            'aria-labelledby': 'mktero-reader-font-size-label',
+        });
+        readerFontSize.appendChild(readerFontControls);
+        const readerFontSizeRow = this.createElement('div', {
+            class: 'markdown-typography-row',
+        });
+        appendChildren(readerFontSizeRow, readerFontSizeLabel, readerFontSize);
+        const readerFontCurrent = this.createElement('span', {
+            class: 'markdown-reader-font-current',
+        });
+        const readerFontTrigger = this.createElement('button', {
+            id: 'mktero-reader-font-family',
+            class: 'markdown-reader-font-select',
+            type: 'button',
+            'aria-haspopup': 'listbox',
+            'aria-expanded': 'false',
+            'aria-controls': 'mktero-reader-font-options',
+            'aria-label': this.t('viewer.textFont'),
+            title: this.t('viewer.textFont'),
+        });
+        appendChildren(
+            readerFontTrigger,
+            readerFontCurrent,
+            createLucideIcon(
+                this.document,
+                LUCIDE_ICONS.chevronDown,
+                {
+                    className: 'markdown-reader-font-chevron',
+                    size: 14,
+                }
+            )
+        );
+        const readerFontOptions = this.createElement('div', {
+            id: 'mktero-reader-font-options',
+            class: 'markdown-reader-font-options',
+            role: 'listbox',
+            'aria-label': this.t('viewer.textFont'),
+        });
+        readerFontOptions.hidden = true;
+        readerFontOptions.replaceChildren(...MARKDOWN_READER_FONT_OPTIONS.map(
+            option => this.createReaderFontOption(option)
+        ));
+        const readerFontPicker = this.createElement('div', {
+            class: 'markdown-reader-font-picker',
+        });
+        appendChildren(readerFontPicker, readerFontTrigger, readerFontOptions);
+        const readerFontFamilyLabel = this.createElement('span', {
+            id: 'mktero-reader-font-family-label',
+            class: 'markdown-typography-label',
+        }, this.t('viewer.textFont'));
+        const readerFontFamily = this.createElement('div', {
+            class: 'markdown-reader-font-family',
+            role: 'group',
+            'aria-labelledby': 'mktero-reader-font-family-label',
+        });
+        readerFontFamily.appendChild(readerFontPicker);
+        const readerFontFamilyRow = this.createElement('div', {
+            class: 'markdown-typography-row',
+        });
+        appendChildren(
+            readerFontFamilyRow,
+            readerFontFamilyLabel,
+            readerFontFamily
+        );
+        const readerFontRow = this.createElement('div', {
+            class: 'markdown-typography-font-row',
+        });
+        appendChildren(readerFontRow, readerFontSizeRow, readerFontFamilyRow);
+        const readerLineHeight = this.createTypographySegmentGroup({
+            id: 'mktero-reader-line-height',
+            labelKey: 'viewer.lineHeight',
+            attribute: 'data-reader-line-height',
+            options: MARKDOWN_READER_LINE_HEIGHT_OPTIONS,
+            selected: this.readerLineHeight,
+        });
+        const readerWidth = this.createTypographySegmentGroup({
+            id: 'mktero-reader-width',
+            labelKey: 'viewer.width',
+            attribute: 'data-reader-width',
+            options: MARKDOWN_READER_WIDTH_OPTIONS,
+            selected: this.readerWidth,
+        });
+        const readerAlignment = this.createTypographySegmentGroup({
+            id: 'mktero-reader-alignment',
+            labelKey: 'viewer.alignment',
+            attribute: 'data-reader-alignment',
+            options: MARKDOWN_READER_ALIGNMENT_OPTIONS,
+            selected: this.readerAlignment,
+        });
+        // The PDF source thumbnail is a set-once reading preference, so it
+        // lives with the other appearance settings instead of on the toolbar.
+        const sourcePeekLabel = this.createElement('span', {
+            id: 'mktero-source-peek-label',
+            class: 'markdown-typography-label',
+        }, this.t('viewer.sourcePeekToggle'));
+        const sourcePeekToggle = this.createElement('button', {
+            id: 'mktero-source-peek-toggle',
+            class: 'markdown-source-peek-switch',
+            type: 'button',
+            'aria-pressed': 'true',
+            'aria-labelledby': 'mktero-source-peek-label',
+        });
+        sourcePeekToggle.appendChild(this.createElement('span', {
+            class: 'markdown-source-peek-switch-thumb',
+            'aria-hidden': 'true',
+        }));
+        const sourcePeekRow = this.createElement('div', {
+            class: 'markdown-typography-row markdown-typography-switch-row',
+        });
+        appendChildren(sourcePeekRow, sourcePeekLabel, sourcePeekToggle);
+        const typographyToggle = this.createElement('button', {
+            id: 'mktero-typography-toggle',
+            class: 'markdown-typography-toggle',
+            type: 'button',
+            'aria-haspopup': 'dialog',
+            'aria-expanded': 'false',
+            'aria-controls': 'mktero-typography-panel',
+            'aria-label': this.t('viewer.typography'),
+            title: this.t('viewer.typography'),
+        });
+        typographyToggle.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.type,
+            {
+                className: 'markdown-typography-toggle-icon',
+                size: 16,
+            }
+        ));
+        const typographyPanel = this.createElement('div', {
+            id: 'mktero-typography-panel',
+            class: 'markdown-typography-panel',
+            role: 'dialog',
+            'aria-label': this.t('viewer.typography'),
+        });
+        typographyPanel.hidden = true;
+        appendChildren(
+            typographyPanel,
+            readerFontRow,
+            readerLineHeight.row,
+            readerWidth.row,
+            readerAlignment.row,
+            sourcePeekRow
+        );
+        const typography = this.createElement('div', {
+            class: 'markdown-typography',
+        });
+        appendChildren(typography, typographyToggle, typographyPanel);
+        const documentSearchControls = this.createDocumentSearchControls();
+        const readerControls = this.createElement('div', {
+            class: 'markdown-reader-controls',
+        });
+        const focusToggle = this.createElement('button', {
+            id: 'mktero-focus-toggle',
+            class: 'markdown-focus-toggle',
+            type: 'button',
+            'aria-pressed': 'false',
+            'aria-label': this.t('viewer.focusMode'),
+            title: this.t('viewer.focusMode'),
+        });
+        focusToggle.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.maximize2,
+            {
+                className: 'markdown-focus-toggle-icon',
+                size: 16,
+            }
+        ));
+        const githubReposButton = this.createElement('button', {
+            id: 'mktero-github-repos',
+            class: 'markdown-github-repos-toggle',
+            type: 'button',
+            'aria-label': this.t('viewer.openGitHubRepositories'),
+            title: this.t('viewer.openGitHubRepositories'),
+            'aria-haspopup': 'false',
+            'aria-expanded': 'false',
+            'aria-controls': 'mktero-github-repos-menu',
+        });
+        githubReposButton.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.github,
+            {
+                className: 'markdown-github-repos-icon',
+                size: 16,
+            }
+        ));
+        githubReposButton.hidden = true;
+        const githubReposMenu = this.createElement('div', {
+            id: 'mktero-github-repos-menu',
+            class: 'markdown-github-repos-menu',
+            role: 'menu',
+            'aria-label': this.t('viewer.githubRepositories'),
+        });
+        githubReposMenu.hidden = true;
+        const githubRepos = this.createElement('div', {
+            class: 'markdown-github-repos',
+        });
+        githubRepos.hidden = true;
+        appendChildren(githubRepos, githubReposButton, githubReposMenu);
+        // Paper-related resources sit together at the end of the toolbar,
+        // next to the document actions.
+        const citationGraphButton = this.createElement('button', {
+            id: 'mktero-citation-graph',
+            class: 'markdown-citation-graph-toggle',
+            type: 'button',
+            'aria-haspopup': 'dialog',
+            'aria-label': this.t('viewer.openCitationGraph'),
+            title: this.t('viewer.openCitationGraph'),
+        });
+        citationGraphButton.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.network,
+            {
+                className: 'markdown-citation-graph-icon',
+                size: 16,
+            }
+        ));
+        const readerResources = this.createElement('div', {
+            class: 'markdown-reader-resources',
+        });
+        appendChildren(readerResources, githubRepos, citationGraphButton);
+        // A divider between the view settings and the reading tools.
+        const readerControlsDivider = this.createElement('span', {
+            class: 'markdown-toolbar-divider',
+            'aria-hidden': 'true',
+        });
+        appendChildren(
+            readerControls,
+            typography,
+            focusToggle,
+            readerControlsDivider,
+            documentSearchControls.documentSearchToggle
+        );
+        const correctionToggle = this.createElement('button', {
+            id: 'mktero-correction-toggle',
+            class: 'markdown-reader-action markdown-reader-action--child',
+            type: 'button',
+            'aria-label': this.t('revision.start'),
+            title: this.t('revision.start'),
+        });
+        correctionToggle.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.fileText,
+            {
+                className: 'markdown-reader-action-icon',
+                size: 18,
+            }
+        ));
+        const correctionToggleLabel = this.createElement(
+            'span',
+            { class: 'markdown-reader-action-label' },
+            this.t('revision.start')
+        );
+        correctionToggle.appendChild(correctionToggleLabel);
+        const restoreCorrections = this.createElement('button', {
+            id: 'mktero-restore-corrections',
+            class: 'markdown-reader-action markdown-reader-action--child',
+            type: 'button',
+            'aria-label': this.t('revision.restoreAll'),
+            title: this.t('revision.restoreAll'),
+        });
+        restoreCorrections.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.refreshCw,
+            {
+                className: 'markdown-reader-action-icon',
+                size: 18,
+            }
+        ));
+        const restoreCorrectionsLabel = this.createElement(
+            'span',
+            { class: 'markdown-reader-action-label' },
+            this.t('revision.restoreAll')
+        );
+        restoreCorrections.appendChild(restoreCorrectionsLabel);
+        const translateDocument = this.createElement('button', {
+            id: 'mktero-translate-document',
+            class: 'markdown-translation-action',
+            type: 'button',
+            'aria-label': this.t('ai.translateDocument'),
+            title: this.t('ai.translateDocument'),
+        });
+        const translationIdleIcon = createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.languages,
+            {
+                className: 'markdown-reader-action-icon '
+                    + 'markdown-translation-idle-icon',
+                size: 16,
+            }
+        );
+        const translationLoadingIcon = createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.loaderCircle,
+            {
+                className: 'markdown-reader-action-icon '
+                    + 'markdown-translation-loading-icon',
+                size: 18,
+            }
+        );
+        translationLoadingIcon.setAttribute('hidden', 'hidden');
+        appendChildren(
+            translateDocument,
+            translationIdleIcon,
+            translationLoadingIcon
+        );
+        const translateDocumentLabel = this.createElement(
+            'span',
+            { class: 'markdown-translation-action-label' },
+            this.t('ai.translateDocument')
+        );
+        translateDocument.appendChild(translateDocumentLabel);
+        const translationViewLabel = this.createElement(
+            'span',
+            {
+                id: 'mktero-translation-view-label',
+                class: 'markdown-translation-view-label',
+            },
+            this.t('ai.translationViewLabel')
+        );
+        const translationView = this.createElement('div', {
+            id: 'mktero-translation-view',
+            class: 'markdown-translation-view',
+            role: 'radiogroup',
+            'aria-labelledby': 'mktero-translation-view-label',
+        });
+        const translationViewButtons = [];
+        const translationViewLabels = [];
+        let translatedViewLabel = null;
+        let translationLanguageChevron = null;
+        for (const option of [
+            ['original', 'ai.translationView.original'],
+            ['translated', 'ai.translationView.translated'],
+            ['compare', 'ai.translationView.compare'],
+        ]) {
+            const button = this.createElement('button', {
+                class: 'markdown-translation-view-button',
+                type: 'button',
+                'data-translation-view': option[0],
+                role: 'radio',
+                'aria-checked': String(option[0] === 'original'),
+                tabindex: option[0] === 'original' ? '0' : '-1',
+            });
+            const label = this.createElement('span', {
+                class: 'markdown-translation-view-button-label',
+                'data-i18n': option[1],
+            }, this.t(option[1]));
+            button.appendChild(label);
+            translationViewLabels.push(label);
+            if (option[0] === 'translated') {
+                translatedViewLabel = label;
+                translationLanguageChevron = createLucideIcon(
+                    this.document,
+                    LUCIDE_ICONS.chevronDown,
+                    {
+                        className: 'markdown-translation-language-chevron',
+                        size: 13,
+                    }
+                );
+                translationLanguageChevron.hidden = true;
+                button.appendChild(translationLanguageChevron);
+            }
+            translationViewButtons.push(button);
+            translationView.appendChild(button);
+        }
+        const translationLanguageOptions = this.createElement('div', {
+            id: 'mktero-translation-language-options',
+            class: 'markdown-translation-language-options',
+            role: 'menu',
+            'aria-label': this.t('ai.translationLanguages'),
+            'aria-hidden': 'true',
+        });
+        translationLanguageOptions.hidden = true;
+        // Retranslating belongs with the language choice it repeats. The
+        // option stays one element; syncTranslationLanguageOptions moves it
+        // to the end of the rebuilt menu.
+        const retranslateDocument = this.createElement('button', {
+            id: 'mktero-retranslate-document',
+            class: 'markdown-translation-language-option '
+                + 'markdown-translation-language-action',
+            type: 'button',
+            role: 'menuitem',
+            'data-translation-retranslate': '',
+            tabindex: '-1',
+            'aria-label': this.t('ai.retranslateDocument'),
+            title: this.t('ai.retranslateDocument'),
+        });
+        const retranslateDocumentLabel = this.createElement('span', {
+            class: 'markdown-translation-language-option-label',
+        }, this.t('ai.retranslateDocument'));
+        appendChildren(
+            retranslateDocument,
+            createLucideIcon(this.document, LUCIDE_ICONS.refreshCw, {
+                className: 'markdown-translation-language-option-check',
+                size: 14,
+            }),
+            retranslateDocumentLabel
+        );
+        retranslateDocument.hidden = true;
+        translationLanguageOptions.appendChild(retranslateDocument);
+        translationView.appendChild(translationLanguageOptions);
+        const translationControls = this.createElement('div', {
+            class: 'markdown-translation-controls',
+        });
+        const translationStatus = this.createElement('span', {
+            class: 'markdown-translation-status',
+            role: 'status',
+            'aria-live': 'polite',
+            'aria-atomic': 'true',
+        });
+        translationStatus.hidden = true;
+        const translationContext = this.createElement('span', {
+            class: 'markdown-translation-context',
+        });
+        translationContext.appendChild(translationStatus);
+        const translationFailureNavigation = this.createElement('div', {
+            class: 'markdown-translation-failure-navigation',
+        });
+        translationFailureNavigation.hidden = true;
+        const previousTranslationFailure = this.createElement('button', {
+            class: 'markdown-translation-failure-navigation-button',
+            type: 'button',
+            'aria-label': this.t('ai.previousTranslationFailure'),
+            title: this.t('ai.previousTranslationFailure'),
+        });
+        previousTranslationFailure.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.chevronUp,
+            { size: 16 }
+        ));
+        const nextTranslationFailure = this.createElement('button', {
+            class: 'markdown-translation-failure-navigation-button',
+            type: 'button',
+            'aria-label': this.t('ai.nextTranslationFailure'),
+            title: this.t('ai.nextTranslationFailure'),
+        });
+        nextTranslationFailure.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.chevronDown,
+            { size: 16 }
+        ));
+        const translationFailurePosition = this.createElement('span', {
+            class: 'markdown-translation-failure-position',
+            role: 'status',
+            'aria-live': 'polite',
+            'aria-atomic': 'true',
+        });
+        appendChildren(
+            translationFailureNavigation,
+            previousTranslationFailure,
+            translationFailurePosition,
+            nextTranslationFailure
+        );
+        appendChildren(
+            translationControls,
+            translationViewLabel,
+            translationView,
+            translationContext,
+            translationFailureNavigation
+        );
+        readerControls.appendChild(translateDocument);
+        const reparse = this.createElement('button', {
+            id: 'mktero-reparse',
+            class: 'markdown-reader-action markdown-reader-action--child',
+            type: 'button',
+            'aria-label': this.t('viewer.reparse'),
+            title: this.t('viewer.reparse'),
+        });
+        reparse.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.refreshCw,
+            {
+                className: 'markdown-reader-action-icon',
+                size: 18,
+            }
+        ));
+        const reparseLabel = this.createElement(
+            'span',
+            { class: 'markdown-reader-action-label' },
+            this.t('viewer.reparseShort')
+        );
+        reparse.appendChild(reparseLabel);
+        const saveSnapshot = this.createElement('button', {
+            id: 'mktero-save-snapshot',
+            class: 'markdown-reader-action markdown-reader-action--child',
+            type: 'button',
+            'aria-label': this.t('viewer.saveSnapshot'),
+            title: this.t('viewer.saveSnapshot'),
+        });
+        saveSnapshot.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.save,
+            {
+                className: 'markdown-reader-action-icon',
+                size: 18,
+            }
+        ));
+        const saveSnapshotLabel = this.createElement(
+            'span',
+            { class: 'markdown-reader-action-label' },
+            this.t('viewer.saveSnapshotShort')
+        );
+        saveSnapshot.appendChild(saveSnapshotLabel);
+        const exportMarkdown = this.createElement('button', {
+            id: 'mktero-export-markdown',
+            class: 'markdown-reader-action markdown-reader-action--child',
+            type: 'button',
+            'aria-label': this.t('viewer.exportMarkdown'),
+            title: this.t('viewer.exportMarkdown'),
+        });
+        exportMarkdown.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.download,
+            {
+                className: 'markdown-reader-action-icon',
+                size: 18,
+            }
+        ));
+        const exportMarkdownLabel = this.createElement(
+            'span',
+            { class: 'markdown-reader-action-label' },
+            this.t('viewer.exportMarkdownShort')
+        );
+        exportMarkdown.appendChild(exportMarkdownLabel);
+        const exportObsidian = this.createElement('button', {
+            id: 'mktero-export-obsidian',
+            class: 'markdown-reader-action markdown-reader-action--child',
+            type: 'button',
+            'aria-label': this.t('viewer.exportObsidian'),
+            title: this.t('viewer.exportObsidian'),
+        });
+        exportObsidian.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.bookOpen,
+            {
+                className: 'markdown-reader-action-icon',
+                size: 18,
+            }
+        ));
+        const exportObsidianLabel = this.createElement(
+            'span',
+            { class: 'markdown-reader-action-label' },
+            this.t('viewer.exportObsidianShort')
+        );
+        exportObsidian.appendChild(exportObsidianLabel);
+        const openObsidian = this.createElement('button', {
+            id: 'mktero-open-obsidian',
+            class: 'markdown-reader-action markdown-reader-action--child',
+            type: 'button',
+            'aria-label': this.t('viewer.openObsidian'),
+            title: this.t('viewer.openObsidian'),
+        });
+        openObsidian.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.externalLink,
+            {
+                className: 'markdown-reader-action-icon',
+                size: 18,
+            }
+        ));
+        const openObsidianLabel = this.createElement(
+            'span',
+            { class: 'markdown-reader-action-label' },
+            this.t('viewer.openObsidianShort')
+        );
+        openObsidian.appendChild(openObsidianLabel);
+        const exportEpub = this.createElement('button', {
+            id: 'mktero-export-epub',
+            class: 'markdown-reader-action markdown-reader-action--child',
+            type: 'button',
+            'aria-label': this.t('viewer.exportEpub'),
+            title: this.t('viewer.exportEpub'),
+        });
+        exportEpub.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.fileText,
+            {
+                className: 'markdown-reader-action-icon',
+                size: 18,
+            }
+        ));
+        const exportEpubLabel = this.createElement(
+            'span',
+            { class: 'markdown-reader-action-label' },
+            this.t('viewer.exportEpubShort')
+        );
+        exportEpub.appendChild(exportEpubLabel);
+        const reportProblem = this.createElement('button', {
+            id: 'mktero-report-problem',
+            class: 'markdown-reader-action markdown-reader-action--child',
+            type: 'button',
+            'aria-label': this.t('diagnostics.actionAria'),
+            title: this.t('diagnostics.actionAria'),
+        });
+        reportProblem.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.bug,
+            {
+                className: 'markdown-reader-action-icon',
+                size: 18,
+            }
+        ));
+        const reportProblemLabel = this.createElement(
+            'span',
+            { class: 'markdown-reader-action-label' },
+            this.t('diagnostics.action')
+        );
+        reportProblem.appendChild(reportProblemLabel);
+        // Grouped by purpose. Reparse uploads the PDF again and can consume
+        // conversion quota, so it sits apart, at the end with problem
+        // reports. The output group stays empty while the toolbar has room
+        // for the Save and export button; a narrow pane moves the four output
+        // actions back here (syncExportPlacement).
+        const menuGroups = [
+            [],
+            [correctionToggle, restoreCorrections],
+            [reparse, reportProblem],
+        ].map(actions => {
+            const group = this.createElement('div', {
+                class: 'markdown-reader-action-group',
+            });
+            appendChildren(group, ...actions);
+            return group;
+        });
+        const outputActionGroup = menuGroups[0];
+        appendChildren(menu, ...menuGroups);
+        const exportToggle = this.createElement('button', {
+            id: 'mktero-export-actions',
+            class: 'markdown-toolbar-export-toggle',
+            type: 'button',
+            'aria-expanded': 'false',
+            'aria-controls': 'mktero-export-action-menu',
+            'aria-haspopup': 'dialog',
+            'aria-label': this.t('viewer.exportActionsToggle'),
+            title: this.t('viewer.exportActionsToggle'),
+        });
+        const exportIdleIcon = createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.share,
+            {
+                className: 'markdown-toolbar-export-icon',
+                size: 16,
+            }
+        );
+        const exportBusyIcon = createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.loaderCircle,
+            {
+                className: 'markdown-toolbar-export-icon '
+                    + 'markdown-toolbar-export-busy-icon',
+                size: 16,
+            }
+        );
+        exportBusyIcon.setAttribute('hidden', 'hidden');
+        appendChildren(exportToggle, exportIdleIcon, exportBusyIcon);
+        const exportMenu = this.createElement('div', {
+            id: 'mktero-export-action-menu',
+            class: 'markdown-reader-action-menu markdown-export-action-menu',
+            role: 'dialog',
+            'aria-label': this.t('viewer.exportActions'),
+            'aria-hidden': 'true',
+        });
+        appendChildren(
+            exportMenu,
+            saveSnapshot,
+            exportMarkdown,
+            exportObsidian,
+            exportEpub,
+            openObsidian
+        );
+        const exportActions = this.createElement('div', {
+            class: 'markdown-export-actions',
+        });
+        appendChildren(exportActions, exportToggle, exportMenu);
+        const status = this.createElement('span', {
+            class: 'markdown-reader-action-status',
+            'aria-live': 'polite',
+            'aria-atomic': 'true',
+        });
+        status.hidden = true;
+        const editorActions = this.createElement('div', {
+            class: 'markdown-reader-actions markdown-reader-toolbar',
+            role: 'toolbar',
+            'aria-label': this.t('viewer.toolbar'),
+        });
+        const translationProgressBar = this.createElement('div', {
+            class: 'markdown-translation-progress-bar',
+        });
+        const translationProgress = this.createElement('div', {
+            class: 'markdown-translation-progress',
+            role: 'progressbar',
+            'aria-hidden': 'true',
+        });
+        translationProgress.hidden = true;
+        translationProgress.appendChild(translationProgressBar);
+        appendChildren(
+            editorActions,
+            navigationBack,
+            navigationForward,
+            readerControls,
+            translationControls,
+            status,
+            readerResources,
+            exportActions,
+            toggle,
+            menu
+        );
+        return {
+            toolbar: editorActions,
+            navigationBack,
+            navigationForward,
+            toggle,
+            menu,
+            menuGroups,
+            outputActionGroup,
+            exportActions,
+            exportToggle,
+            exportIdleIcon,
+            exportBusyIcon,
+            exportMenu,
+            reparse,
+            reparseLabel,
+            correctionToggle,
+            correctionToggleLabel,
+            retranslateDocument,
+            retranslateDocumentLabel,
+            translateDocument,
+            translationIdleIcon,
+            translationLoadingIcon,
+            translateDocumentLabel,
+            translationControls,
+            translationView,
+            translationViewButtons,
+            translationViewLabels,
+            translationViewLabel,
+            translatedViewLabel,
+            translationLanguageChevron,
+            translationLanguageOptions,
+            translationStatus,
+            translationContext,
+            translationFailureNavigation,
+            translationFailurePosition,
+            previousTranslationFailure,
+            nextTranslationFailure,
+            restoreCorrections,
+            restoreCorrectionsLabel,
+            saveSnapshot,
+            saveSnapshotLabel,
+            exportMarkdown,
+            exportMarkdownLabel,
+            exportObsidian,
+            exportObsidianLabel,
+            openObsidian,
+            openObsidianLabel,
+            exportEpub,
+            exportEpubLabel,
+            reportProblem,
+            reportProblemLabel,
+            citationGraphButton,
+            readerResources,
+            githubRepos,
+            githubReposButton,
+            githubReposMenu,
+            readerControls,
+            readerFontSize,
+            readerFontSizeLabel,
+            readerFontDecrease,
+            readerFontIncrease,
+            readerFontValue,
+            readerFontFamily,
+            readerFontFamilyLabel,
+            readerFontTrigger,
+            readerFontCurrent,
+            readerFontOptions,
+            typography,
+            typographyToggle,
+            typographyPanel,
+            readerLineHeightLabel: readerLineHeight.label,
+            readerLineHeightGroup: readerLineHeight.group,
+            readerWidthLabel: readerWidth.label,
+            readerWidthGroup: readerWidth.group,
+            readerAlignmentLabel: readerAlignment.label,
+            readerAlignmentGroup: readerAlignment.group,
+            ...documentSearchControls,
+            sourcePeekToggle,
+            sourcePeekLabel,
+            focusToggle,
+            translationProgress,
+            translationProgressBar,
+            status,
+        };
+    }
+
+    createTypographySegmentGroup({
+        id,
+        labelKey,
+        attribute,
+        options,
+        selected,
+    }) {
+        const label = this.createElement('span', {
+            id: `${id}-label`,
+            class: 'markdown-typography-label',
+        }, this.t(labelKey));
+        const group = this.createElement('div', {
+            id,
+            class: 'markdown-typography-segments',
+            role: 'radiogroup',
+            'aria-labelledby': `${id}-label`,
+        });
+        for (const option of options) {
+            const button = this.createElement('button', {
+                class: 'markdown-typography-segment',
+                type: 'button',
+                role: 'radio',
+                'aria-checked': String(option.value === selected),
+                tabindex: option.value === selected ? '0' : '-1',
+            }, this.t(option.labelKey));
+            button.setAttribute(attribute, option.value);
+            button.setAttribute('data-i18n', option.labelKey);
+            group.appendChild(button);
+        }
+        const row = this.createElement('div', {
+            class: 'markdown-typography-row',
+        });
+        appendChildren(row, label, group);
+        return { row, label, group };
+    }
+
+    createSidePanelEdge(name) {
+        const panel = this.sidePanels[name];
+        const id = `mktero-${name}`;
+        const resizer = this.createElement('div', {
+            id: `${id}-resizer`,
+            class: `markdown-side-panel-resizer markdown-${name}-resizer`,
+            role: 'separator',
+            tabindex: '0',
+            'aria-controls': id,
+            'aria-orientation': 'vertical',
+            'aria-valuemin': String(panel.minWidth),
+            'aria-valuemax': String(panel.maxWidth),
+            'aria-valuenow': String(panel.width),
+            'aria-label': this.t(panel.resizeLabelKey),
+            title: this.t(panel.resizeLabelKey),
+        });
+        const toggle = this.createElement('button', {
+            id: `${id}-toggle`,
+            class: `markdown-side-panel-toggle markdown-${name}-toggle`,
+            type: 'button',
+            'aria-controls': id,
+            'aria-expanded': 'true',
+            'aria-label': this.t(panel.collapseLabelKey),
+            title: this.t(panel.collapseLabelKey),
+        });
+        toggle.appendChild(this.createSidePanelIcon(panel.collapseIcon));
+        const edge = this.createElement('div', {
+            class: `markdown-side-panel-edge markdown-${name}-edge`,
+        });
+        appendChildren(edge, resizer, toggle);
+        return { edge, resizer, toggle };
+    }
+
+    createOutlineSegmentButton(segment, labelKey) {
+        return this.createElement('button', {
+            class: 'markdown-outline-segment',
+            type: 'button',
+            role: 'tab',
+            id: `mktero-outline-segment-${segment}`,
+            'data-outline-segment': segment,
+            'aria-selected': segment === this.outlineSegment
+                ? 'true'
+                : 'false',
+            'aria-controls': segment === OUTLINE_SEGMENT_ANNOTATIONS
+                ? 'mktero-annotations'
+                : 'mktero-outline-list',
+        }, this.t(labelKey));
+    }
+
+    createElement(tagName, attributes = {}, text = '') {
+        const element = this.document.createElementNS(XHTML_NAMESPACE, tagName);
+        for (const [name, value] of Object.entries(attributes)) {
+            element.setAttribute(name, value);
+        }
+        if (text) element.textContent = text;
+        return element;
+    }
+
+    bindActions() {
+        this.listen(this.elements.navigationBack, 'click', () => {
+            this.editor.goNavigationBack?.();
+        });
+        this.listen(this.elements.navigationForward, 'click', () => {
+            this.editor.goNavigationForward?.();
+        });
+        // Bubble phase: the editor consumes the chord first when it has focus,
+        // so this only runs when focus is on the outline, notes, or toolbar.
+        this.listen(this.host, 'keydown', event => {
+            if (this.isHostedNoteEvent(event)) return;
+            this.handleNavigationShortcut(event);
+        });
+        this.listen(this.elements.documentSearchToggle, 'click', () => {
+            if (this.documentSearchOpen) this.closeDocumentSearch();
+            else this.openDocumentSearch();
+        });
+        this.listen(this.elements.sourcePeekToggle, 'click', () => {
+            this.changeReaderSourcePeek(!this.readerSourcePeek);
+        });
+        this.listen(this.elements.focusToggle, 'click', () => {
+            this.setFocusMode(!this.focusMode);
+        });
+        this.listen(this.elements.focusExit, 'click', () => {
+            this.setFocusMode(false);
+        });
+        this.listen(this.elements.documentSearchClose, 'click', () => {
+            this.closeDocumentSearch();
+        });
+        this.listen(this.elements.documentSearchPrevious, 'click', () => {
+            this.stepDocumentSearch(-1);
+        });
+        this.listen(this.elements.documentSearchNext, 'click', () => {
+            this.stepDocumentSearch(1);
+        });
+        this.listen(this.elements.documentSearchInput, 'input', () => {
+            if (this.documentSearchComposing) return;
+            this.onDocumentSearchQueryChange();
+        });
+        this.listen(this.elements.documentSearchInput, 'compositionstart', () => {
+            this.documentSearchComposing = true;
+        });
+        this.listen(this.elements.documentSearchInput, 'compositionend', () => {
+            this.documentSearchComposing = false;
+            this.onDocumentSearchQueryChange();
+        });
+        this.listen(this.elements.documentSearchInput, 'keydown', event => {
+            this.handleDocumentSearchInputKeydown(event);
+        });
+        this.listen(this.host, 'keydown', event => {
+            if (this.isHostedNoteEvent(event)) return;
+            this.handleDocumentSearchShortcut(event);
+        }, true);
+        this.listen(this.ownerWindow, 'keydown', event => {
+            this.handleDocumentSearchShortcut(event, {
+                requireForeground: true,
+            });
+        }, true);
+        // Capture phase on the window: the pane's own host listener only sees
+        // keys pressed while focus is inside the shadow root, and the chord
+        // has to work from the PDF pane, the outline, or the chrome too.
+        // A context-pane note is another frame in this window; those keys
+        // stay with the note.
+        this.listen(this.ownerWindow, 'keydown', event => {
+            this.handleNavigationShortcut(event, { requireForeground: true });
+        }, true);
+        this.listen(this.ownerWindow, 'keydown', event => {
+            this.handleCopyShortcut(event);
+        }, true);
+        for (const type of ['copy', 'cut']) {
+            this.listen(this.ownerWindow, type, event => {
+                this.cancelForeignCopyDelivery(event);
+            }, true);
+        }
+        // N/P and "?" are ordinary typing keys. The listener stays inside
+        // the Markdown shadow tree: Zotero's note editor is another frame in
+        // this same window, and a window-level listener scrolls the reader
+        // while that note is focused. Selecting the tab focuses this surface,
+        // because opening it otherwise leaves the keyboard on the Zotero chrome.
+        this.listen(this.mount, 'keydown', event => {
+            if (this.isHostedNoteEvent(event)) return;
+            this.handleReaderJumpShortcut(event);
+        });
+        // Alt/Option+N/P is not a typing key. It has to reach an annotation
+        // even when focus is still on Zotero's chrome or a hidden frame.
+        // Capture runs before the shadow listener, and a handled chord stops
+        // there, so the two listeners cannot jump twice.
+        this.listen(this.ownerWindow, 'keydown', event => {
+            this.handleAnnotationShortcut(event);
+        }, true);
+        this.listen(this.elements.actionToggle, 'click', () => {
+            if (this.elements.actionToggle.disabled) return;
+            this.setReaderFontOptionsOpen(false);
+            this.setTranslationLanguagesOpen(false);
+            this.setTypographyOpen(false);
+            this.setDocumentActionsOpen(!this.documentActionsOpen);
+        });
+        this.listen(this.elements.exportToggle, 'click', () => {
+            this.setExportActionsOpen(!this.exportActionsOpen);
+        });
+        this.listen(this.elements.typographyToggle, 'click', () => {
+            this.setDocumentActionsOpen(false);
+            this.setTranslationLanguagesOpen(false);
+            this.setGitHubReposOpen(false);
+            this.setTypographyOpen(!this.typographyOpen);
+        });
+        this.listen(this.elements.readerLineHeightGroup, 'click', event => {
+            const button = event.target?.closest?.('[data-reader-line-height]');
+            if (!button || !this.elements.readerLineHeightGroup.contains(button)) {
+                return;
+            }
+            this.changeReaderLineHeight(
+                button.getAttribute('data-reader-line-height')
+            );
+        });
+        this.listen(this.elements.readerWidthGroup, 'click', event => {
+            const button = event.target?.closest?.('[data-reader-width]');
+            if (!button || !this.elements.readerWidthGroup.contains(button)) {
+                return;
+            }
+            this.changeReaderWidth(button.getAttribute('data-reader-width'));
+        });
+        this.listen(this.elements.readerAlignmentGroup, 'click', event => {
+            const button = event.target?.closest?.('[data-reader-alignment]');
+            if (!button || !this.elements.readerAlignmentGroup.contains(button)) {
+                return;
+            }
+            this.changeReaderAlignment(
+                button.getAttribute('data-reader-alignment')
+            );
+        });
+        this.listen(this.elements.reparse, 'click', event => {
+            void this.reparseDocument(event.currentTarget);
+        });
+        this.listen(this.elements.correctionToggle, 'click', () => {
+            this.toggleCorrectionMode();
+        });
+        this.listen(this.elements.correctionFinish, 'click', () => {
+            this.finishCorrectionMode();
+        });
+        this.listen(this.elements.translateDocument, 'click', () => {
+            this.runDocumentTranslationAction();
+        });
+        for (const button of this.elements.translationViewButtons) {
+            this.listen(button, 'click', () => {
+                if (button.getAttribute('data-translation-view') === 'translated'
+                    && this.hasTranslationLanguageOptions()) {
+                    this.setDocumentActionsOpen(false);
+                    this.setReaderFontOptionsOpen(false);
+                    this.setTranslationLanguagesOpen(
+                        !this.translationLanguagesOpen
+                    );
+                    if (this.translationLanguagesOpen) {
+                        this.focusTranslationLanguageOption(
+                            this.model.translationTargetLanguage
+                        );
+                    }
+                    return;
+                }
+                this.setTranslationLanguagesOpen(false);
+                this.setTranslationView(
+                    button.getAttribute('data-translation-view')
+                );
+            });
+            this.listen(button, 'keydown', event => {
+                if (button.getAttribute('data-translation-view') === 'translated'
+                    && this.handleTranslationLanguageTriggerKeydown(event)) {
+                    return;
+                }
+                this.handleTranslationViewKeydown(event, button);
+            });
+        }
+        this.listen(this.elements.translationLanguageOptions, 'click', event => {
+            const option = event.target?.closest?.(
+                '.markdown-translation-language-option'
+            );
+            if (!option
+                || !this.elements.translationLanguageOptions.contains(option)) {
+                return;
+            }
+            if (option.hasAttribute('data-translation-cancel')) {
+                this.cancelTranslationFromLanguageMenu();
+                return;
+            }
+            if (option.hasAttribute('data-translation-retranslate')) {
+                this.runDocumentRetranslationAction();
+                return;
+            }
+            this.selectTranslationLanguage(
+                option.getAttribute('data-translation-language')
+            );
+        });
+        this.listen(
+            this.elements.translationLanguageOptions,
+            'keydown',
+            event => this.handleTranslationLanguageOptionKeydown(event)
+        );
+        this.listen(this.elements.previousTranslationFailure, 'click', () => {
+            this.navigateTranslationFailure(-1);
+        });
+        this.listen(this.elements.nextTranslationFailure, 'click', () => {
+            this.navigateTranslationFailure(1);
+        });
+        this.listen(this.elements.restoreCorrections, 'click', () => {
+            void this.restoreAllCorrections();
+        });
+        this.listen(this.elements.correctionUndoButton, 'click', () => {
+            void this.undoDeletedCorrection();
+        });
+        this.listen(this.elements.errorRetry, 'click', () => {
+            this.runDocumentAction('retry', 'onReparse');
+        });
+        this.listen(this.elements.errorSettings, 'click', () => {
+            this.runDocumentAction('openSettings', 'onOpenSettings');
+        });
+        this.listen(this.elements.errorReport, 'click', () => {
+            this.reportProblem('error-card', this.elements.errorReport);
+        });
+        this.listen(this.elements.reportProblem, 'click', () => {
+            this.reportProblem('document-menu', this.elements.actionToggle);
+        });
+        this.listen(this.elements.warningSettings, 'click', () => {
+            this.runDocumentAction('openWarningSettings', 'onOpenSettings');
+        });
+        this.listen(this.elements.warningDismiss, 'click', () => {
+            this.dismissWarningToast();
+        });
+        this.listen(this.elements.saveSnapshot, 'click', () => {
+            this.runDocumentAction('saveSnapshot', 'onSaveSnapshot');
+        });
+        this.listen(this.elements.exportMarkdown, 'click', () => {
+            this.runDocumentAction('exportMarkdown', 'onExportMarkdown', {
+                ownerWindow: this.ownerWindow,
+            });
+        });
+        this.listen(this.elements.exportObsidian, 'click', () => {
+            this.runDocumentAction('exportObsidian', 'onExportObsidian', {
+                ownerWindow: this.ownerWindow,
+            });
+        });
+        this.listen(this.elements.openObsidian, 'click', () => {
+            this.runDocumentAction('openObsidian', 'onOpenObsidian', {
+                ownerWindow: this.ownerWindow,
+            });
+        });
+        this.listen(this.elements.exportEpub, 'click', () => {
+            this.runDocumentAction('exportEpub', 'onExportEpub', {
+                ownerWindow: this.ownerWindow,
+            });
+        });
+        this.listen(this.elements.citationGraphButton, 'click', () => {
+            this.openCitationGraph();
+        });
+        this.listen(this.elements.sourcePeek, 'click', () => {
+            if (!this.sourcePeekLocation) return;
+            Promise.resolve(this.openSourceLocation(this.sourcePeekLocation))
+                .catch(error => this.zotero?.logError?.(error));
+        });
+        this.listen(this.elements.githubReposButton, 'click', () => {
+            this.openGitHubRepositories();
+        });
+        this.listen(this.elements.githubReposMenu, 'click', event => {
+            const item = event.target?.closest?.('.markdown-github-repos-item');
+            if (!item || !this.elements.githubReposMenu.contains(item)) return;
+            const href = safeMarkdownLinkURL(
+                item.getAttribute('data-github-href') || ''
+            );
+            this.setGitHubReposOpen(false);
+            if (href) this.openLink(href);
+        });
+        this.listen(this.elements.readerFontDecrease, 'click', () => {
+            this.changeReaderFontSize(-1);
+        });
+        this.listen(this.elements.readerFontIncrease, 'click', () => {
+            this.changeReaderFontSize(1);
+        });
+        this.listen(this.elements.readerFontTrigger, 'click', () => {
+            this.setDocumentActionsOpen(false);
+            this.setTranslationLanguagesOpen(false);
+            this.setGitHubReposOpen(false);
+            this.setReaderFontOptionsOpen(!this.readerFontOptionsOpen);
+        });
+        this.listen(this.elements.readerFontTrigger, 'keydown', event => {
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+            event.preventDefault();
+            this.setDocumentActionsOpen(false);
+            this.setTranslationLanguagesOpen(false);
+            this.setReaderFontOptionsOpen(true);
+            this.focusReaderFontOption(this.activeReaderFontValue());
+        });
+        this.listen(this.elements.readerFontOptions, 'click', event => {
+            const option = event.target?.closest?.(
+                '.markdown-reader-font-option'
+            );
+            if (!option || !this.elements.readerFontOptions.contains(option)) {
+                return;
+            }
+            this.changeReaderFont(option.getAttribute('data-reader-font'));
+            this.setReaderFontOptionsOpen(false);
+            this.elements.readerFontTrigger.focus?.();
+        });
+        this.listen(this.elements.readerFontOptions, 'keydown', event => {
+            this.handleReaderFontOptionKeydown(event);
+        });
+        this.listen(this.ownerWindow, 'keydown', event => {
+            if (event.key === 'Escape' && this.translationLanguagesOpen) {
+                event.preventDefault();
+                this.setTranslationLanguagesOpen(false);
+                this.translatedViewButton()?.focus?.();
+                return;
+            }
+            if (event.key === 'Escape' && this.readerFontOptionsOpen) {
+                event.preventDefault();
+                this.setReaderFontOptionsOpen(false);
+                this.elements.readerFontTrigger.focus?.();
+                return;
+            }
+            if (event.key === 'Escape' && this.githubReposOpen) {
+                event.preventDefault();
+                this.setGitHubReposOpen(false);
+                this.elements.githubReposButton.focus?.();
+                return;
+            }
+            if (event.key === 'Escape' && this.typographyOpen) {
+                event.preventDefault();
+                this.setTypographyOpen(false);
+                this.elements.typographyToggle.focus?.();
+                return;
+            }
+            if (event.key === 'Escape' && this.exportActionsOpen) {
+                event.preventDefault();
+                this.setExportActionsOpen(false);
+                this.elements.exportToggle.focus?.();
+                return;
+            }
+            if (event.key === 'Escape' && this.documentActionsOpen) {
+                event.preventDefault();
+                this.setDocumentActionsOpen(false);
+                this.elements.actionToggle.focus?.();
+                return;
+            }
+            if (event.key === 'Escape' && this.elements?.warning && !this.elements.warning.hidden) {
+                event.preventDefault();
+                this.dismissWarningToast();
+                return;
+            }
+            if (event.key === 'Escape' && this.shortcutsPanelOpen) {
+                event.preventDefault();
+                this.closeShortcutsPanel();
+                return;
+            }
+            if (event.key === 'Escape' && this.documentSearchOpen) {
+                event.preventDefault();
+                this.closeDocumentSearch();
+                return;
+            }
+            if (event.key === 'Escape'
+                && this.focusMode
+                && !this.hasOpenReaderMenu()) {
+                event.preventDefault();
+                this.setFocusMode(false);
+            }
+        });
+        const closeDocumentActionsOnOutsidePress = event => {
+            if (!this.documentActionsOpen
+                && !this.exportActionsOpen
+                && !this.readerFontOptionsOpen
+                && !this.translationLanguagesOpen
+                && !this.githubReposOpen
+                && !this.typographyOpen) return;
+            const path = event.composedPath?.() || [];
+            if (!path.includes(this.elements.exportActions)) {
+                this.setExportActionsOpen(false);
+            }
+            if (!path.includes(this.elements.translationView)) {
+                this.setTranslationLanguagesOpen(false);
+            }
+            if (!path.includes(this.elements.readerFontFamily)) {
+                this.setReaderFontOptionsOpen(false);
+            }
+            if (!path.includes(this.elements.typography)) {
+                this.setTypographyOpen(false);
+            }
+            if (!path.includes(this.elements.editorActions)) {
+                this.setDocumentActionsOpen(false);
+            }
+            if (!path.includes(this.elements.githubRepos)) {
+                this.setGitHubReposOpen(false);
+            }
+        };
+        this.listen(
+            this.ownerWindow,
+            'pointerdown',
+            closeDocumentActionsOnOutsidePress,
+            { capture: true }
+        );
+        this.listen(
+            this.ownerWindow,
+            'mousedown',
+            closeDocumentActionsOnOutsidePress,
+            { capture: true }
+        );
+        this.listen(this.elements.snapshotHost, 'click', event => {
+            const link = event.target?.closest?.('a');
+            if (!link || !this.elements.snapshotHost.contains(link)) return;
+            const href = link.getAttribute('href');
+            if (!href) return;
+            event.preventDefault();
+            this.openLink(href);
+        });
+        this.listen(this.elements.outlineSegments, 'click', event => {
+            const button = event.target?.closest?.('.markdown-outline-segment');
+            if (!button || !this.elements.outlineSegments.contains(button)) {
+                return;
+            }
+            this.setOutlineSegment(button.getAttribute('data-outline-segment'));
+        });
+        this.listen(this.elements.outlineList, 'click', event => {
+            const button = event.target?.closest?.('.markdown-outline-link');
+            if (!button || !this.elements.outlineList.contains(button)) return;
+            const offset = Number(button.getAttribute('data-offset'));
+            if (Number.isFinite(offset)) {
+                this.recordNavigationPoint();
+                this.syncActiveNavigation(offset);
+                this.editor.scrollToOffset?.(offset);
+            }
+        });
+        // Focusing the card would scroll it into view through every ancestor
+        // and pull the caret out of the article. The click still fires.
+        this.listen(this.elements.notesList, 'mousedown', event => {
+            const button = event.target?.closest?.('.markdown-note-link');
+            if (!button || !this.elements.notesList.contains(button)) return;
+            event.preventDefault();
+        });
+        this.listen(this.elements.notesList, 'click', event => {
+            const addToNote = event.target?.closest?.(
+                '.markdown-note-add-to-note'
+            );
+            if (addToNote && this.elements.notesList.contains(addToNote)) {
+                const annotationID = addToNote.getAttribute('data-annotation-id');
+                this.runNoteButtonAction(addToNote, async () => {
+                    try {
+                        await this.addAnnotationToNote(annotationID);
+                    }
+                    catch (error) {
+                        this.reportNotesFailure(error, 'notes.addToNoteFailed');
+                    }
+                });
+                return;
+            }
+            const openPDF = event.target?.closest?.(
+                '.markdown-note-open-pdf'
+            );
+            if (openPDF && this.elements.notesList.contains(openPDF)) {
+                const annotationID = openPDF.getAttribute('data-annotation-id');
+                this.runNoteButtonAction(openPDF, () => (
+                    this.model.onOpenAnnotationInPDF(annotationID)
+                ));
+                return;
+            }
+            const deleteNote = event.target?.closest?.(
+                '.markdown-note-delete'
+            );
+            if (deleteNote && this.elements.notesList.contains(deleteNote)) {
+                const annotationID = deleteNote.getAttribute(
+                    'data-annotation-id'
+                );
+                this.runNoteButtonAction(deleteNote, () => (
+                    this.deleteAnnotation(annotationID)
+                ));
+                return;
+            }
+            const retry = event.target?.closest?.(
+                '.markdown-note-sync-retry'
+            );
+            if (retry && this.elements.notesList.contains(retry)) {
+                const annotationID = retry.getAttribute('data-annotation-id');
+                this.runNoteButtonAction(retry, () => (
+                    this.retryMarkdownAnnotationSynchronization(annotationID)
+                ));
+                return;
+            }
+            const button = event.target?.closest?.('.markdown-note-link');
+            if (!button
+                || button.hasAttribute('disabled')
+                || !this.elements.notesList.contains(button)) {
+                return;
+            }
+            this.locateAnnotation(button.getAttribute('data-annotation-id'));
+        });
+        this.listen(this.elements.notesSearchInput, 'compositionstart', () => {
+            this.noteSearchComposing = true;
+        });
+        this.listen(this.elements.notesSearchInput, 'compositionend', () => {
+            this.noteSearchComposing = false;
+            this.onNoteSearchInput();
+        });
+        this.listen(this.elements.notesSearchInput, 'input', () => {
+            if (this.noteSearchComposing) return;
+            this.onNoteSearchInput();
+        });
+        this.listen(this.elements.notesSearchInput, 'keydown', event => {
+            if (event.key !== 'Escape' || !this.noteListFilter.query) return;
+            event.preventDefault();
+            event.stopPropagation();
+            this.noteListFilter = { ...this.noteListFilter, query: '' };
+            this.syncNotesFromModel();
+        });
+        this.listen(this.elements.notesFilters, 'click', event => {
+            const color = event.target?.closest?.('.markdown-notes-color-filter');
+            if (!color || !this.elements.notesFilters.contains(color)) return;
+            if (color.disabled) return;
+            this.toggleNoteColor(color.getAttribute('data-note-color'));
+        });
+        this.listen(this.elements.annotationsNoteButton, 'click', () => {
+            const button = this.elements.annotationsNoteButton;
+            this.runNoteButtonAction(button, async () => {
+                try {
+                    await this.createNoteFromAnnotations();
+                }
+                catch (error) {
+                    this.reportNotesFailure(error);
+                }
+            });
+        });
+        this.bindSidePanelActions('outline');
+        this.bindSidePanelActions('notes');
+        this.listen(this.ownerWindow, 'resize', () => {
+            this.syncResponsiveSidePanels();
+        });
+        const ResizeObserverType = this.ownerWindow.ResizeObserver
+            || globalThis.ResizeObserver;
+        if (typeof ResizeObserverType === 'function') {
+            this.responsiveResizeObserver = new ResizeObserverType(entries => {
+                const entry = entries.find(item => item.target === this.host)
+                    || entries[0];
+                this.syncResponsiveSidePanels(entry?.contentRect?.width);
+            });
+            this.responsiveResizeObserver.observe(this.host);
+            // The toolbar's own width decides where the Save and export
+            // actions live. It is the reading pane, not the whole tab.
+            this.toolbarResizeObserver = new ResizeObserverType(entries => {
+                const entry = entries.find(item => (
+                    item.target === this.elements.editorSection
+                )) || entries[0];
+                this.syncExportPlacement(entry?.contentRect?.width);
+            });
+            this.toolbarResizeObserver.observe(this.elements.editorSection);
+        }
+        this.listen(this.ownerWindow, 'mousemove', event => {
+            this.resizeSidePanel('outline', event);
+            this.resizeSidePanel('notes', event);
+        });
+        this.listen(this.ownerWindow, 'mouseup', () => {
+            this.finishSidePanelResize('outline');
+            this.finishSidePanelResize('notes');
+        });
+        // Changing a panel's width reflows the editor, and CodeMirror answers a
+        // reflow with scroll events of its own. Those come from the drag itself,
+        // so once a drag is active only a wheel (a real scroll) cancels it. A
+        // press that has not started dragging yet is still cancelled by either.
+        const cancelSidePanelResizes = event => {
+            const keepActive = event?.type === 'scroll';
+            this.cancelSidePanelResize('outline', { keepActive });
+            this.cancelSidePanelResize('notes', { keepActive });
+        };
+        const editorScroller = this.elements.editorHost.querySelector(
+            '.cm-scroller'
+        );
+        if (editorScroller) {
+            this.listen(editorScroller, 'scroll', cancelSidePanelResizes);
+        }
+        this.listen(
+            this.elements.editorHost,
+            'scroll',
+            cancelSidePanelResizes,
+            { capture: true }
+        );
+        this.listen(
+            this.elements.editorHost,
+            'wheel',
+            cancelSidePanelResizes,
+            { capture: true }
+        );
+        this.listen(
+            this.elements.workspace,
+            'scroll',
+            cancelSidePanelResizes,
+            { capture: true }
+        );
+        this.listen(
+            this.elements.workspace,
+            'wheel',
+            cancelSidePanelResizes,
+            { capture: true }
+        );
+        this.listen(
+            this.document,
+            'scroll',
+            cancelSidePanelResizes,
+            { capture: true }
+        );
+        this.listen(
+            this.document,
+            'wheel',
+            cancelSidePanelResizes,
+            { capture: true }
+        );
+        this.syncResponsiveSidePanels();
+    }
+
+    runDocumentAction(kind, callbackName, ...args) {
+        const button = {
+            reparse: this.elements.reparse,
+            retry: this.elements.errorRetry,
+            openSettings: this.elements.errorSettings,
+            openWarningSettings: this.elements.warningSettings,
+            saveSnapshot: this.elements.saveSnapshot,
+            exportMarkdown: this.elements.exportMarkdown,
+            exportObsidian: this.elements.exportObsidian,
+            openObsidian: this.elements.openObsidian,
+            exportEpub: this.elements.exportEpub,
+        }[kind];
+        if (!button || button.disabled
+            || this.documentActionBusy
+            || typeof this.model[callbackName] !== 'function') {
+            return;
+        }
+        const feedback = DOCUMENT_ACTION_FEEDBACK[kind];
+        this.documentActionBusy = kind;
+        if (feedback?.progress) this.setDocumentActionStatus(feedback.progress);
+        this.setDocumentActionsOpen(false);
+        this.syncDocumentActions(
+            this.model,
+            createLoadingPresentation(this.model, this.t)
+        );
+        let operation;
+        try {
+            operation = this.model[callbackName](...args);
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+            if (feedback?.failure) {
+                this.setDocumentActionStatus(feedback.failure, {
+                    dismissAfter: true,
+                });
+            }
+            this.documentActionBusy = null;
+            this.syncDocumentActions(
+                this.model,
+                createLoadingPresentation(this.model, this.t)
+            );
+            return;
+        }
+        Promise.resolve(operation)
+            .then(result => {
+                if (this.destroyed) return;
+                if (feedback?.neutralStatus
+                    && feedback.neutralStatus === result?.status) {
+                    this.clearDocumentActionStatus();
+                }
+                else if (feedback?.success) {
+                    this.setDocumentActionStatus(feedback.success, {
+                        dismissAfter: true,
+                    });
+                }
+            })
+            .catch(error => {
+                this.zotero?.logError?.(error);
+                if (!this.destroyed && feedback?.failure) {
+                    this.setDocumentActionStatus(feedback.failure, {
+                        dismissAfter: true,
+                    });
+                }
+            })
+            .finally(() => {
+                this.documentActionBusy = null;
+                if (this.destroyed) return;
+                this.syncDocumentActions(
+                    this.model,
+                    createLoadingPresentation(this.model, this.t)
+                );
+            });
+    }
+
+    // A problem report only opens a local dialog, so it does not take the
+    // document-action busy state that conversions and exports use.
+    reportProblem(source, returnFocus) {
+        if (typeof this.model.onReportProblem !== 'function') return;
+        this.setDocumentActionsOpen(false);
+        try {
+            const result = this.model.onReportProblem({ source, returnFocus });
+            Promise.resolve(result).catch(error => this.zotero?.logError?.(error));
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+    }
+
+    openCitationGraph() {
+        const button = this.elements.citationGraphButton;
+        if (button.disabled || typeof this.model.onOpenCitationGraph !== 'function') {
+            return;
+        }
+        // The toolbar button opens a modal, so no toolbar popup stays open
+        // behind it.
+        this.setDocumentActionsOpen(false);
+        this.setGitHubReposOpen(false);
+        this.setTranslationLanguagesOpen(false);
+        this.setTypographyOpen(false);
+        button.disabled = true;
+        let operation;
+        try {
+            operation = this.model.onOpenCitationGraph(
+                this.model.sourceItemID ?? this.model.itemID
+            );
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+        Promise.resolve(operation)
+            .catch(error => this.zotero?.logError?.(error))
+            .finally(() => {
+                if (button.parentNode) {
+                    button.disabled = false;
+                    this.syncDocumentActions(
+                        this.model,
+                        createLoadingPresentation(this.model, this.t)
+                    );
+                }
+            });
+    }
+
+    toggleCorrectionMode() {
+        if (this.elements.correctionToggle.disabled
+            || this.documentActionBusy
+            || typeof this.model.onSetCorrectionMode !== 'function') {
+            return;
+        }
+        this.setDocumentActionsOpen(false);
+        try {
+            this.model.onSetCorrectionMode(!this.model.correctionMode);
+        }
+        catch (error) {
+            this.reportCorrectionError(error);
+        }
+    }
+
+    // The banner button is the visible way out of correction mode. The
+    // banner disappears with the mode, so a keyboard user on the button
+    // returns to the text instead of to the document body.
+    finishCorrectionMode() {
+        const button = this.elements.correctionFinish;
+        if (button.disabled
+            || this.documentActionBusy
+            || this.model.correctionMode !== true
+            || typeof this.model.onSetCorrectionMode !== 'function') {
+            return;
+        }
+        const hadFocus = this.mount.activeElement === button;
+        try {
+            this.model.onSetCorrectionMode(false);
+        }
+        catch (error) {
+            this.reportCorrectionError(error);
+            return;
+        }
+        if (hadFocus) this.editor?.focus?.();
+    }
+
+    runDocumentTranslationAction() {
+        if (this.elements.translateDocument.disabled
+            || this.documentActionBusy) {
+            return;
+        }
+        let operation;
+        try {
+            operation = this.model.translationStatus === 'loading'
+                ? this.model.onCancelDocumentTranslation?.()
+                : this.model.onTranslateDocument?.();
+        }
+        catch (error) {
+            this.reportTranslationError(error);
+            return;
+        }
+        Promise.resolve(operation).catch(error => {
+            this.reportTranslationError(error);
+        });
+    }
+
+    runDocumentRetranslationAction() {
+        if (this.elements.retranslateDocument.disabled
+            || this.documentActionBusy
+            || this.model.translationStatus === 'loading'
+            || typeof this.model.onTranslateDocument !== 'function') {
+            return;
+        }
+        this.setTranslationLanguagesOpen(false);
+        this.translatedViewButton()?.focus?.();
+        try {
+            Promise.resolve(this.model.onTranslateDocument({
+                forceRetranslate: true,
+            })).catch(error => this.reportTranslationError(error));
+        }
+        catch (error) {
+            this.reportTranslationError(error);
+        }
+    }
+
+    setTranslationView(view) {
+        if (this.elements.translationViewButtons.every(button => button.disabled)
+            || typeof this.model.onSetTranslationView !== 'function') return;
+        this.setTranslationLanguagesOpen(false);
+        this.model.onSetTranslationView(view);
+    }
+
+    translatedViewButton() {
+        return this.elements.translationViewButtons.find(button => (
+            button.getAttribute('data-translation-view') === 'translated'
+        ));
+    }
+
+    hasTranslationLanguageOptions() {
+        return typeof this.model.onSelectTranslationLanguage === 'function'
+            && this.translatedViewButton()?.getAttribute('aria-haspopup')
+                === 'menu'
+            && this.translationLanguageOptionButtons().length > 0;
+    }
+
+    handleTranslationLanguageTriggerKeydown(event) {
+        if (!this.hasTranslationLanguageOptions()) return false;
+        if (event.key === 'Escape' && this.translationLanguagesOpen) {
+            event.preventDefault();
+            event.stopPropagation();
+            this.setTranslationLanguagesOpen(false);
+            return true;
+        }
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return false;
+        event.preventDefault();
+        event.stopPropagation();
+        this.setDocumentActionsOpen(false);
+        this.setReaderFontOptionsOpen(false);
+        this.setTranslationLanguagesOpen(true);
+        this.focusTranslationLanguageOption(
+            this.model.translationTargetLanguage,
+            { lastFallback: event.key === 'ArrowUp' }
+        );
+        return true;
+    }
+
+    selectTranslationLanguage(language) {
+        if (!this.hasTranslationLanguageOptions()
+            || this.translatedViewButton()?.disabled
+            || typeof this.model.onSelectTranslationLanguage !== 'function') {
+            return;
+        }
+        this.setTranslationLanguagesOpen(false);
+        this.translatedViewButton()?.focus?.();
+        try {
+            Promise.resolve(
+                this.model.onSelectTranslationLanguage(language)
+            ).catch(error => this.reportTranslationError(error));
+        }
+        catch (error) {
+            this.reportTranslationError(error);
+        }
+    }
+
+    cancelTranslationFromLanguageMenu() {
+        if (this.model.translationStatus !== 'loading'
+            || typeof this.model.onCancelDocumentTranslation !== 'function') {
+            return;
+        }
+        this.setTranslationLanguagesOpen(false);
+        this.translatedViewButton()?.focus?.();
+        try {
+            this.model.onCancelDocumentTranslation();
+        }
+        catch (error) {
+            this.reportTranslationError(error);
+        }
+    }
+
+    setTranslationLanguagesOpen(open) {
+        const button = this.translatedViewButton();
+        if (!button) return;
+        const visible = Boolean(open)
+            && !button.disabled
+            && this.hasTranslationLanguageOptions();
+        this.translationLanguagesOpen = visible;
+        button.setAttribute('aria-expanded', String(visible));
+        this.elements.translationLanguageOptions.hidden = !visible;
+        this.elements.translationLanguageOptions.setAttribute(
+            'aria-hidden',
+            String(!visible)
+        );
+        this.elements.translationView.classList.toggle(
+            'is-language-menu-open',
+            visible
+        );
+        for (const option of this.translationLanguageMenuButtons()) {
+            const selected = option.getAttribute('aria-checked') === 'true';
+            option.setAttribute('tabindex', visible && selected ? '0' : '-1');
+        }
+    }
+
+    translationLanguageOptionButtons() {
+        return [...this.elements.translationLanguageOptions.querySelectorAll(
+            '[data-translation-language]'
+        )];
+    }
+
+    translationLanguageMenuButtons() {
+        return [...this.elements.translationLanguageOptions.querySelectorAll(
+            '.markdown-translation-language-option:not([disabled])'
+        )].filter(option => !option.hidden);
+    }
+
+    focusTranslationLanguageOption(language, { lastFallback = false } = {}) {
+        const options = this.translationLanguageMenuButtons();
+        const target = options.find(option => (
+            option.getAttribute('data-translation-language') === language
+        )) || options[lastFallback ? options.length - 1 : 0];
+        this.focusTranslationLanguageMenuButton(target);
+    }
+
+    // The menu ends with an action (cancel or retranslate) that has no
+    // language, so arrow keys move between elements, not language codes.
+    focusTranslationLanguageMenuButton(target) {
+        if (!target) return;
+        for (const option of this.translationLanguageMenuButtons()) {
+            option.setAttribute('tabindex', option === target ? '0' : '-1');
+        }
+        target.focus?.();
+    }
+
+    handleTranslationLanguageOptionKeydown(event) {
+        const option = event.target?.closest?.(
+            '.markdown-translation-language-option'
+        );
+        if (!option
+            || !this.elements.translationLanguageOptions.contains(option)) {
+            return;
+        }
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            this.setTranslationLanguagesOpen(false);
+            this.translatedViewButton()?.focus?.();
+            return;
+        }
+        if (event.key === 'Tab') {
+            this.setTranslationLanguagesOpen(false);
+            return;
+        }
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            option.click();
+            return;
+        }
+        const options = this.translationLanguageMenuButtons();
+        const index = options.indexOf(option);
+        let nextIndex;
+        if (event.key === 'ArrowDown') {
+            nextIndex = (index + 1) % options.length;
+        }
+        else if (event.key === 'ArrowUp') {
+            nextIndex = (index - 1 + options.length) % options.length;
+        }
+        else if (event.key === 'Home') {
+            nextIndex = 0;
+        }
+        else if (event.key === 'End') {
+            nextIndex = options.length - 1;
+        }
+        else {
+            return;
+        }
+        event.preventDefault();
+        this.focusTranslationLanguageMenuButton(options[nextIndex]);
+    }
+
+    handleTranslationViewKeydown(event, currentButton) {
+        const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
+        if (!keys.includes(event.key)) return;
+        const enabled = this.elements.translationViewButtons.filter(
+            button => !button.disabled
+        );
+        const index = enabled.indexOf(currentButton);
+        if (index < 0) return;
+        event.preventDefault();
+        const direction = ['ArrowRight', 'ArrowDown'].includes(event.key)
+            ? 1
+            : -1;
+        const next = enabled[(index + direction + enabled.length)
+            % enabled.length];
+        next.focus?.();
+        this.setTranslationView(next.getAttribute('data-translation-view'));
+    }
+
+    navigateTranslationFailure(direction) {
+        const failures = visibleTranslationFailureRanges(this.model);
+        if (!failures.length) return;
+        const current = this.activeNavigationOffset;
+        const activeIndex = Math.max(
+            0,
+            failures.findIndex(failure => failure.id
+                === this.activeTranslationFailureID)
+        );
+        const next = this.activeTranslationFailureID
+            ? failures[(activeIndex + direction + failures.length)
+                % failures.length]
+            : direction > 0
+                ? failures.find(failure => failure.from > current)
+                    || failures[0]
+                : [...failures].reverse().find(failure => failure.from < current)
+                    || failures.at(-1);
+        this.activeTranslationFailureID = next.id;
+        this.restoreReadingPosition(next.from);
+        this.editor.highlightTranslationBlock?.(next.id);
+    }
+
+    reportTranslationError(error) {
+        this.zotero?.logError?.(error);
+    }
+
+    commitCorrection(correction) {
+        return this.runCorrectionOperation(
+            () => this.model.onCommitCorrection(correction),
+            {
+                progressKey: 'revision.saving',
+                successKey: 'revision.saved',
+                failureKey: 'revision.saveFailed',
+            }
+        ).then(result => {
+            const replacement = String(
+                correction.replacementMarkdown ?? ''
+            );
+            if (!replacement.trim()) {
+                this.showCorrectionUndo(correction.blockID);
+            }
+            else {
+                this.clearCorrectionUndo();
+                void this.offerChangedBlockTranslation(result);
+            }
+            return result;
+        });
+    }
+
+    async offerChangedBlockTranslation(result) {
+        const refresh = result?.translationRefresh;
+        const blockIDs = Array.isArray(refresh?.blockIDs)
+            ? [...new Set(refresh.blockIDs.map(String).filter(Boolean))]
+            : [];
+        if (!blockIDs.length
+            || typeof this.model.onTranslateDocument !== 'function') {
+            return false;
+        }
+        const singular = blockIDs.length === 1;
+        const confirmed = await this.confirmationDialog.confirm({
+            title: this.t(singular
+                ? 'ai.retranslateChangedBlockDialogTitle'
+                : 'ai.retranslateChangedBlocksDialogTitle', {
+                count: blockIDs.length,
+            }),
+            message: this.t(singular
+                ? 'ai.retranslateChangedBlockConfirm'
+                : 'ai.retranslateChangedBlocksConfirm', {
+                count: blockIDs.length,
+            }),
+            confirmLabel: this.t('ai.retranslateChangedDialogConfirm'),
+            cancelLabel: this.t('dialog.cancel'),
+            icon: LUCIDE_ICONS.languages,
+            confirmIcon: LUCIDE_ICONS.languages,
+            returnFocus: this.elements.correctionToggle,
+        });
+        if (!confirmed) return false;
+        Promise.resolve(this.model.onTranslateDocument({
+            retryBlockIDs: blockIDs,
+            targetLanguage: refresh.targetLanguage,
+            translationView: refresh.translationView,
+        })).catch(error => this.reportTranslationError(error));
+        return true;
+    }
+
+    async reparseDocument(returnFocus = this.elements.reparse) {
+        if (this.elements.reparse.disabled
+            || this.documentActionBusy
+            || typeof this.model.onReparse !== 'function') {
+            return false;
+        }
+        const correctionCount = this.model.hasCorrections
+            ? this.model.correctionCount || 0
+            : 0;
+        if (correctionCount && !hasLocalImportReparseConfirmation(this.model)) {
+            const confirmed = await this.confirmationDialog.confirm({
+                title: this.t('revision.reparseDialogTitle'),
+                message: this.t('revision.reparseConfirm', {
+                    count: correctionCount,
+                }),
+                confirmLabel: this.t('revision.reparseDialogConfirm'),
+                cancelLabel: this.t('dialog.cancel'),
+                tone: 'danger',
+                icon: LUCIDE_ICONS.triangleAlert,
+                confirmIcon: LUCIDE_ICONS.refreshCw,
+                returnFocus,
+            });
+            if (!confirmed || this.destroyed) return false;
+        }
+        this.runDocumentAction('reparse', 'onReparse');
+        return true;
+    }
+
+    restoreCorrection(blockID) {
+        if (this.correctionUndoBlockID === blockID) {
+            this.clearCorrectionUndo();
+        }
+        return this.runCorrectionOperation(
+            () => this.model.onRestoreCorrection(blockID),
+            {
+                progressKey: 'revision.restoring',
+                successKey: 'revision.restored',
+                failureKey: 'revision.restoreFailed',
+            }
+        );
+    }
+
+    async restoreAllCorrections() {
+        if (this.elements.restoreCorrections.disabled
+            || typeof this.model.onRestoreAllCorrections !== 'function') {
+            return false;
+        }
+        const confirmed = await this.confirmationDialog.confirm({
+            title: this.t('revision.restoreAllDialogTitle'),
+            message: this.t('revision.restoreAllConfirm', {
+                count: this.model.correctionCount || 0,
+            }),
+            confirmLabel: this.t('revision.restoreAllDialogConfirm'),
+            cancelLabel: this.t('dialog.cancel'),
+            tone: 'danger',
+            icon: LUCIDE_ICONS.triangleAlert,
+            confirmIcon: LUCIDE_ICONS.rotateCcw,
+            returnFocus: this.elements.restoreCorrections,
+        });
+        if (!confirmed) return false;
+        this.clearCorrectionUndo();
+        this.setDocumentActionsOpen(false);
+        await this.runCorrectionOperation(
+            () => this.model.onRestoreAllCorrections(),
+            {
+                progressKey: 'revision.restoring',
+                successKey: 'revision.restored',
+                failureKey: 'revision.restoreFailed',
+            }
+        );
+        return true;
+    }
+
+    async undoDeletedCorrection() {
+        const blockID = this.correctionUndoBlockID;
+        if (!blockID) return false;
+        this.clearCorrectionUndo();
+        try {
+            await this.restoreCorrection(blockID);
+            return true;
+        }
+        catch {
+            this.showCorrectionUndo(blockID);
+            return false;
+        }
+    }
+
+    async runCorrectionOperation(operation, {
+        progressKey,
+        successKey,
+        failureKey,
+    }) {
+        if (this.documentActionBusy) {
+            throw new Error('Another Markdown document action is in progress');
+        }
+        this.documentActionBusy = 'correction';
+        this.setDocumentActionStatus(progressKey);
+        this.syncDocumentActions(
+            this.model,
+            createLoadingPresentation(this.model, this.t)
+        );
+        try {
+            const result = await operation();
+            this.setDocumentActionStatus(successKey, { dismissAfter: true });
+            return result;
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+            this.setDocumentActionStatus(
+                error?.code === 'MARKDOWN_ANNOTATION_PROTECTED'
+                    ? 'revision.annotationProtected'
+                    : failureKey,
+                { dismissAfter: true }
+            );
+            throw error;
+        }
+        finally {
+            this.documentActionBusy = null;
+            this.syncDocumentActions(
+                this.model,
+                createLoadingPresentation(this.model, this.t)
+            );
+        }
+    }
+
+    reportCorrectionError(error) {
+        this.zotero?.logError?.(error);
+    }
+
+    // Zotero cannot veto a tab close, so an open correction is saved instead
+    // of discarded. The commit must start synchronously: the tab's onClose
+    // closes the revision session right after destroy(), and that close waits
+    // only for operations already queued on the session.
+    flushPendingCorrection() {
+        let correction = null;
+        try {
+            correction = this.editor?.getPendingCorrection?.() || null;
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+            return false;
+        }
+        if (!correction) return true;
+        try {
+            if (typeof this.model.onCommitCorrection !== 'function') {
+                throw new Error('Markdown correction saving is unavailable');
+            }
+            return Promise.resolve(this.model.onCommitCorrection(correction))
+                .then(() => true, error => {
+                    this.zotero?.logError?.(error);
+                    return false;
+                });
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+            return false;
+        }
+    }
+
+    showCorrectionUndo(blockID) {
+        this.clearCorrectionUndo();
+        this.correctionUndoBlockID = blockID;
+        this.elements.correctionUndoMessage.textContent = this.t(
+            'revision.deletedUndo'
+        );
+        this.elements.correctionUndoButton.disabled = false;
+        this.elements.correctionUndo.hidden = false;
+        if (typeof this.ownerWindow.setTimeout !== 'function') return;
+        this.correctionUndoTimer = this.ownerWindow.setTimeout(() => {
+            this.correctionUndoTimer = null;
+            this.correctionUndoBlockID = null;
+            this.elements.correctionUndo.hidden = true;
+        }, CORRECTION_UNDO_TIMEOUT_MS);
+    }
+
+    clearCorrectionUndo() {
+        if (this.correctionUndoTimer !== null) {
+            this.ownerWindow.clearTimeout?.(this.correctionUndoTimer);
+            this.correctionUndoTimer = null;
+        }
+        this.correctionUndoBlockID = null;
+        if (this.elements?.correctionUndo) {
+            this.elements.correctionUndo.hidden = true;
+            this.elements.correctionUndoButton.disabled = false;
+        }
+    }
+
+    setDocumentActionStatus(key, { dismissAfter = false } = {}) {
+        this.clearDocumentActionStatus();
+        this.elements.actionStatus.textContent = this.t(key);
+        this.elements.actionStatus.hidden = false;
+        if (!dismissAfter || typeof this.ownerWindow.setTimeout !== 'function') {
+            return;
+        }
+        this.actionStatusTimer = this.ownerWindow.setTimeout(() => {
+            this.actionStatusTimer = null;
+            this.elements.actionStatus.textContent = '';
+            this.elements.actionStatus.hidden = true;
+        }, DOCUMENT_ACTION_STATUS_TIMEOUT_MS);
+    }
+
+    changeReaderFontSize(delta) {
+        const nextSize = normalizeMarkdownReaderFontSize(
+            this.readerFontSize + delta
+        );
+        if (nextSize === this.readerFontSize) return;
+        this.setReaderFontSize(nextSize);
+        try {
+            this.onReaderFontSizeChange?.(nextSize);
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+    }
+
+    setReaderFont(font) {
+        const nextFont = normalizeMarkdownReaderFont(font);
+        const changed = nextFont !== this.readerFont;
+        this.readerFont = nextFont;
+        this.host.style.setProperty(
+            '--reader-font',
+            getMarkdownReaderFontFamily(this.readerFont)
+        );
+        if (changed) this.editor?.requestMeasure?.();
+        if (!this.elements) return;
+        this.syncReaderFontPicker();
+    }
+
+    syncReaderFontPicker() {
+        const translation = this.translationReaderFontContext();
+        if (translation) {
+            this.host.style.setProperty(
+                '--reader-selected-translation-font',
+                translation.selected.family
+            );
+        }
+        else {
+            this.host.style.removeProperty('--reader-selected-translation-font');
+        }
+        const translatedMode = translation
+            && this.model?.translationView === 'translated';
+        const options = translatedMode
+            ? translation.options
+            : MARKDOWN_READER_FONT_OPTIONS;
+        const context = translatedMode
+            ? `translation:${translation.language}`
+            : 'source';
+        if (this.readerFontOptionsContext !== context) {
+            const focusedOption = this.mount.activeElement;
+            const optionHadFocus = Boolean(focusedOption)
+                && this.elements.readerFontOptions.contains(focusedOption);
+            this.setReaderFontOptionsOpen(false);
+            if (optionHadFocus) this.elements.readerFontTrigger.focus?.();
+            this.elements.readerFontOptions.replaceChildren(...options.map(
+                option => this.createReaderFontOption(option)
+            ));
+            this.readerFontOptionsContext = context;
+        }
+        const selectedValue = translatedMode
+            ? translation.selected.value
+            : this.readerFont;
+        const selectedConfig = options.find(option => (
+            option.value === selectedValue
+        )) || options[0];
+        const selectedLabel = this.t(selectedConfig.labelKey);
+        const triggerLabel = `${this.t('viewer.textFont')}: ${selectedLabel}`;
+        this.elements.readerFontCurrent.textContent = selectedLabel;
+        this.elements.readerFontTrigger.setAttribute('aria-label', triggerLabel);
+        this.elements.readerFontTrigger.setAttribute('title', triggerLabel);
+        for (const option of this.readerFontOptionButtons()) {
+            const selected = option.getAttribute('data-reader-font')
+                === selectedConfig.value;
+            option.setAttribute('aria-selected', String(selected));
+            option.classList.toggle('is-selected', selected);
+            option.setAttribute(
+                'tabindex',
+                this.readerFontOptionsOpen && selected ? '0' : '-1'
+            );
+        }
+    }
+
+    translationReaderFontContext() {
+        if (!hasAvailableTranslation(this.model)) return null;
+        const language = normalizedTranslationLanguage(
+            this.model.translationTargetLanguage
+        );
+        const options = TRANSLATION_FONT_OPTIONS[language];
+        if (!options?.length) return null;
+        const selectedValue = this.translationReaderFonts.get(language);
+        const selected = options.find(option => option.value === selectedValue)
+            || options[0];
+        return { language, options, selected };
+    }
+
+    activeReaderFontValue() {
+        const translation = this.translationReaderFontContext();
+        return translation && this.model?.translationView === 'translated'
+            ? translation.selected.value
+            : this.readerFont;
+    }
+
+    createReaderFontOption(option) {
+        const button = this.createElement('button', {
+            id: `mktero-reader-font-option-${option.value}`,
+            class: 'markdown-reader-font-option',
+            type: 'button',
+            role: 'option',
+            'aria-selected': 'false',
+            'data-reader-font': option.value,
+            tabindex: '-1',
+        });
+        appendChildren(
+            button,
+            createLucideIcon(
+                this.document,
+                LUCIDE_ICONS.check,
+                {
+                    className: 'markdown-reader-font-option-check',
+                    size: 14,
+                }
+            ),
+            this.createElement('span', {
+                class: 'markdown-reader-font-option-label',
+                'data-i18n': option.labelKey,
+            }, this.t(option.labelKey))
+        );
+        return button;
+    }
+
+    setTypographyOpen(open) {
+        const visible = Boolean(open)
+            && !this.elements.readerFontSize.hidden;
+        this.typographyOpen = visible;
+        this.elements.typographyToggle.setAttribute(
+            'aria-expanded',
+            String(visible)
+        );
+        this.elements.typographyPanel.hidden = !visible;
+        this.elements.typography.classList.toggle('is-open', visible);
+        if (!visible) this.setReaderFontOptionsOpen(false);
+    }
+
+    setReaderFontOptionsOpen(open) {
+        if (open && !this.elements.readerFontFamily.hidden) {
+            this.setTypographyOpen(true);
+        }
+        const visible = Boolean(open)
+            && this.typographyOpen
+            && !this.elements.readerFontFamily.hidden;
+        this.readerFontOptionsOpen = visible;
+        this.elements.readerFontTrigger.setAttribute(
+            'aria-expanded',
+            String(visible)
+        );
+        this.elements.readerFontOptions.hidden = !visible;
+        this.elements.readerFontFamily.classList.toggle('is-open', visible);
+        for (const option of this.readerFontOptionButtons()) {
+            const selected = option.getAttribute('aria-selected') === 'true';
+            option.setAttribute('tabindex', visible && selected ? '0' : '-1');
+        }
+    }
+
+    readerFontOptionButtons() {
+        return [...this.elements.readerFontOptions.querySelectorAll(
+            '.markdown-reader-font-option'
+        )];
+    }
+
+    focusReaderFontOption(font) {
+        const options = this.readerFontOptionButtons();
+        const target = options.find(option => (
+            option.getAttribute('data-reader-font') === font
+        )) || options[0];
+        if (!target) return;
+        for (const option of options) {
+            option.setAttribute('tabindex', option === target ? '0' : '-1');
+        }
+        target.focus?.();
+    }
+
+    handleReaderFontOptionKeydown(event) {
+        const option = event.target?.closest?.(
+            '.markdown-reader-font-option'
+        );
+        if (!option || !this.elements.readerFontOptions.contains(option)) {
+            return;
+        }
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            this.setReaderFontOptionsOpen(false);
+            this.elements.readerFontTrigger.focus?.();
+            return;
+        }
+        if (event.key === 'Tab') {
+            this.setReaderFontOptionsOpen(false);
+            return;
+        }
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            option.click();
+            return;
+        }
+        const options = this.readerFontOptionButtons();
+        const index = options.indexOf(option);
+        let nextIndex;
+        if (event.key === 'ArrowDown') {
+            nextIndex = (index + 1) % options.length;
+        }
+        else if (event.key === 'ArrowUp') {
+            nextIndex = (index - 1 + options.length) % options.length;
+        }
+        else if (event.key === 'Home') {
+            nextIndex = 0;
+        }
+        else if (event.key === 'End') {
+            nextIndex = options.length - 1;
+        }
+        else {
+            return;
+        }
+        event.preventDefault();
+        this.focusReaderFontOption(
+            options[nextIndex].getAttribute('data-reader-font')
+        );
+    }
+
+    setReaderFontSize(size) {
+        const nextSize = normalizeMarkdownReaderFontSize(size);
+        const changed = nextSize !== this.readerFontSize;
+        this.readerFontSize = nextSize;
+        this.host.style.setProperty(
+            '--reader-font-size',
+            `${this.readerFontSize}px`
+        );
+        if (changed) this.editor?.requestMeasure?.();
+        if (!this.elements) return;
+        this.elements.readerFontValue.textContent = this.t(
+            'viewer.textSizeValue',
+            { size: this.readerFontSize }
+        );
+        this.elements.readerFontDecrease.disabled
+            = this.readerFontSize <= MIN_READER_FONT_SIZE;
+        this.elements.readerFontIncrease.disabled
+            = this.readerFontSize >= MAX_READER_FONT_SIZE;
+    }
+
+    setReaderLineHeight(value) {
+        const next = normalizeMarkdownReaderLineHeight(value);
+        const changed = next !== this.readerLineHeight;
+        this.readerLineHeight = next;
+        this.host.style.setProperty(
+            '--reader-line-height',
+            getMarkdownReaderLineHeightCss(this.readerLineHeight)
+        );
+        this.syncTypographySegment(
+            this.elements?.readerLineHeightGroup,
+            'data-reader-line-height',
+            this.readerLineHeight
+        );
+        if (changed) this.editor?.requestMeasure?.();
+    }
+
+    setReaderWidth(value) {
+        const next = normalizeMarkdownReaderWidth(value);
+        const changed = next !== this.readerWidth;
+        this.readerWidth = next;
+        this.host.style.setProperty(
+            '--reader-width',
+            getMarkdownReaderWidthCss(this.readerWidth)
+        );
+        this.syncTypographySegment(
+            this.elements?.readerWidthGroup,
+            'data-reader-width',
+            this.readerWidth
+        );
+        if (changed) this.editor?.requestMeasure?.();
+    }
+
+    setReaderAlignment(value) {
+        const next = normalizeMarkdownReaderAlignment(value);
+        const changed = next !== this.readerAlignment;
+        this.readerAlignment = next;
+        this.host.style.setProperty(
+            '--reader-text-align',
+            getMarkdownReaderAlignmentCss(this.readerAlignment)
+        );
+        this.syncTypographySegment(
+            this.elements?.readerAlignmentGroup,
+            'data-reader-alignment',
+            this.readerAlignment
+        );
+        if (changed) this.editor?.requestMeasure?.();
+    }
+
+    syncTypographySegment(group, attribute, selected) {
+        if (!group) return;
+        for (const button of group.querySelectorAll(`[${attribute}]`)) {
+            const on = button.getAttribute(attribute) === selected;
+            button.setAttribute('aria-checked', String(on));
+            button.setAttribute('tabindex', on ? '0' : '-1');
+        }
+    }
+
+    syncTypographySegmentLabels(group, options) {
+        if (!group) return;
+        for (const option of options) {
+            const button = group.querySelector(`[data-i18n="${option.labelKey}"]`);
+            if (button) button.textContent = this.t(option.labelKey);
+        }
+    }
+
+    changeReaderLineHeight(value) {
+        const normalized = normalizeMarkdownReaderLineHeight(value);
+        if (normalized === this.readerLineHeight) return;
+        this.setReaderLineHeight(normalized);
+        try {
+            this.onReaderLineHeightChange?.(normalized);
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+    }
+
+    changeReaderWidth(value) {
+        const normalized = normalizeMarkdownReaderWidth(value);
+        if (normalized === this.readerWidth) return;
+        this.setReaderWidth(normalized);
+        try {
+            this.onReaderWidthChange?.(normalized);
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+    }
+
+    changeReaderAlignment(value) {
+        const normalized = normalizeMarkdownReaderAlignment(value);
+        if (normalized === this.readerAlignment) return;
+        this.setReaderAlignment(normalized);
+        try {
+            this.onReaderAlignmentChange?.(normalized);
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+    }
+
+    setReaderSourcePeek(enabled) {
+        const next = normalizeMarkdownReaderSourcePeek(enabled);
+        const changed = next !== this.readerSourcePeek;
+        this.readerSourcePeek = next;
+        this.syncSourcePeekToggle();
+        if (!changed) return;
+        if (next) this.scheduleSourcePeek();
+        else this.hideSourcePeek();
+    }
+
+    syncSourcePeekToggle() {
+        if (!this.elements?.sourcePeekToggle) return;
+        this.elements.sourcePeekToggle.setAttribute(
+            'aria-pressed',
+            String(this.readerSourcePeek)
+        );
+    }
+
+    changeReaderSourcePeek(enabled) {
+        const normalized = normalizeMarkdownReaderSourcePeek(enabled);
+        if (normalized === this.readerSourcePeek) return;
+        this.setReaderSourcePeek(normalized);
+        try {
+            this.onReaderSourcePeekChange?.(normalized);
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+    }
+
+    setFocusMode(enabled) {
+        const next = Boolean(enabled);
+        if (next === this.focusMode) return;
+        this.focusMode = next;
+        this.elements.view.classList.toggle('is-focus-mode', next);
+        if (next) {
+            this.setDocumentActionsOpen(false);
+            this.setReaderFontOptionsOpen(false);
+            this.setTranslationLanguagesOpen(false);
+            this.setGitHubReposOpen(false);
+            this.setTypographyOpen(false);
+            this.focusModeRestore = {
+                outline: this.sidePanels.outline.visible,
+                notes: this.sidePanels.notes.visible,
+            };
+            this.setSidePanelVisibility('outline', false, { source: 'focus' });
+            this.setSidePanelVisibility('notes', false, { source: 'focus' });
+            this.scheduleSourcePeek();
+        }
+        else {
+            const restore = this.focusModeRestore || {};
+            this.focusModeRestore = null;
+            this.setSidePanelVisibility('outline', restore.outline !== false, {
+                source: 'focus',
+            });
+            this.setSidePanelVisibility('notes', restore.notes !== false, {
+                source: 'focus',
+            });
+            this.syncResponsiveSidePanels();
+            this.scheduleSourcePeek();
+        }
+        this.syncFocusModeControls();
+    }
+
+    syncFocusModeControls() {
+        if (!this.elements?.focusToggle || !this.elements?.focusExit) return;
+        this.elements.focusToggle.setAttribute(
+            'aria-pressed',
+            String(this.focusMode)
+        );
+        const enterLabel = this.t('viewer.focusMode');
+        const exitLabel = this.t('viewer.focusModeExit');
+        this.elements.focusToggle.setAttribute('aria-label', enterLabel);
+        this.elements.focusToggle.setAttribute('title', enterLabel);
+        this.elements.focusExit.setAttribute('aria-label', exitLabel);
+        this.elements.focusExit.setAttribute('title', exitLabel);
+    }
+
+    clearDocumentActionStatus() {
+        if (this.actionStatusTimer !== null) {
+            this.ownerWindow.clearTimeout?.(this.actionStatusTimer);
+            this.actionStatusTimer = null;
+        }
+        if (!this.elements?.actionStatus) return;
+        this.elements.actionStatus.textContent = '';
+        this.elements.actionStatus.hidden = true;
+    }
+
+    clearWarningToast() {
+        if (this.warningToastTimer !== null) {
+            this.ownerWindow.clearTimeout?.(this.warningToastTimer);
+            this.warningToastTimer = null;
+        }
+        this.warningToastSignature = null;
+        if (!this.elements?.warning) return;
+        this.elements.warning.hidden = true;
+        this.elements.warningMessage.textContent = '';
+    }
+
+    changeReaderFont(font) {
+        const translation = this.translationReaderFontContext();
+        if (translation && this.model?.translationView === 'translated') {
+            const selected = translation.options.find(option => (
+                option.value === font
+            ));
+            if (!selected || selected.value === translation.selected.value) return;
+            this.translationReaderFonts.set(translation.language, selected.value);
+            this.syncReaderFontPicker();
+            this.editor?.requestMeasure?.();
+            return;
+        }
+        const normalized = normalizeMarkdownReaderFont(font);
+        if (normalized === this.readerFont) return;
+        this.setReaderFont(normalized);
+        try {
+            this.onReaderFontChange?.(normalized);
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+    }
+
+    runNoteButtonAction(button, action) {
+        button.disabled = true;
+        Promise.resolve()
+            .then(action)
+            .catch(error => this.zotero?.logError?.(error))
+            .finally(() => {
+                if (button.parentNode) button.disabled = false;
+            });
+    }
+
+    bindSidePanelActions(name) {
+        const panel = this.sidePanels[name];
+        const { resizer, toggle } = this.sidePanelElements(name);
+        this.listen(toggle, 'click', () => {
+            this.setSidePanelVisibility(name, !panel.visible, {
+                source: 'user',
+            });
+        });
+        this.listen(resizer, 'dblclick', event => {
+            event.preventDefault();
+            this.setSidePanelVisibility(name, !panel.visible, {
+                source: 'user',
+            });
+        });
+        this.listen(resizer, 'mousedown', event => {
+            this.startSidePanelResize(name, event);
+        });
+        this.listen(resizer, 'keydown', event => {
+            this.handleSidePanelResizeKey(name, event);
+        });
+    }
+
+    listen(element, type, listener, options) {
+        element.addEventListener(type, listener, options);
+        this.listeners.push({ element, type, listener, options });
+    }
+
+    handleDocumentSearchShortcut(event, { requireForeground = false } = {}) {
+        if (this.destroyed || event.isComposing) return;
+        if (requireForeground && !this.isMarkdownTabForeground()) return;
+        if (requireForeground && this.shortcutBlockedByForeignFocus(event)) {
+            return;
+        }
+        if (isDocumentSearchOpenShortcut(event)) {
+            consumeDocumentSearchShortcut(event);
+            this.openDocumentSearch();
+            return;
+        }
+        if (!this.documentSearchOpen) return;
+        if (isDocumentSearchNextShortcut(event)) {
+            consumeDocumentSearchShortcut(event);
+            this.stepDocumentSearch(1);
+            return;
+        }
+        if (isDocumentSearchPreviousShortcut(event)) {
+            consumeDocumentSearchShortcut(event);
+            this.stepDocumentSearch(-1);
+            return;
+        }
+        if (event.key === 'Escape' && !this.hasOpenReaderMenu()) {
+            if (event.target === this.elements.notesSearchInput
+                && this.noteListFilter.query) {
+                return;
+            }
+            consumeDocumentSearchShortcut(event);
+            this.closeDocumentSearch();
+        }
+    }
+
+    // Zotero selects the tab before this view exists, and again when the
+    // user comes back to it. Opening a tab does not focus the reader, so
+    // claim the reading surface unless a note or another field has the caret.
+    handleTabSelection(selected) {
+        if (this.destroyed) return;
+        if (!selected) {
+            this.cancelReadingSurfaceFocus();
+            return;
+        }
+        this.scheduleReadingSurfaceFocus();
+    }
+
+    scheduleReadingSurfaceFocus() {
+        const win = this.ownerWindow;
+        this.cancelReadingSurfaceFocus();
+        const run = () => {
+            this.readingFocusTimer = null;
+            this.focusReadingSurface();
+        };
+        if (typeof win?.setTimeout !== 'function') {
+            run();
+            return;
+        }
+        // After Zotero's own focus timeout, so a context-pane note that just
+        // took the caret is already the active element.
+        this.readingFocusTimer = win.setTimeout(run, 0);
+    }
+
+    cancelReadingSurfaceFocus() {
+        if (this.readingFocusTimer == null) return;
+        this.ownerWindow?.clearTimeout?.(this.readingFocusTimer);
+        this.readingFocusTimer = null;
+    }
+
+    focusReadingSurface() {
+        if (this.destroyed || !this.host?.isConnected) return;
+        if (this.shouldLeaveFocusAlone()) return;
+        this.editor?.focus?.();
+    }
+
+    // Yield the keyboard only to a caret the reader can see: a field inside
+    // this view, or the note editor hosted in this tab. The Zotero context
+    // pane is hidden while this tab is selected, and another tab's frame is
+    // off screen; leaving the keyboard in either one is why n, p and "?"
+    // stopped reaching the reader.
+    shouldLeaveFocusAlone() {
+        const inner = this.mount?.activeElement || null;
+        if (inner) return true;
+        const active = this.document.activeElement;
+        if (!active || active === this.host || active.isConnected === false) {
+            return false;
+        }
+        const container = this.zoteroNotesPanel?.editorContainer;
+        if (container?.isConnected
+            && (active === container || container.contains(active))) {
+            return true;
+        }
+        const tab = this.host.parentElement;
+        if (tab && typeof tab.contains === 'function' && !tab.contains(active)) {
+            return false;
+        }
+        if (typeof active.closest === 'function'
+            && active.closest('#zotero-context-pane')) {
+            return false;
+        }
+        return isExternalTextFocus(active);
+    }
+
+    // Zotero's note editor sits in the host's light DOM, slotted into the
+    // notes column, so a key pressed in it can reach the host and the shadow
+    // root. Only that editor counts: a key whose path names some other frame
+    // (the PDF reader, the hidden context pane) still belongs to the reader.
+    isHostedNoteEvent(event) {
+        const container = this.zoteroNotesPanel?.editorContainer;
+        if (!container?.isConnected) return false;
+        const frame = container.querySelector?.('iframe, browser, frame');
+        const frameDocument = frame?.contentDocument || null;
+        const candidates = [
+            event.originalTarget,
+            event.explicitOriginalTarget,
+            event.target,
+        ];
+        if (typeof event.composedPath === 'function') {
+            try {
+                candidates.push(...event.composedPath());
+            }
+            catch {
+                // A cross-origin frame can refuse to expose its path.
+            }
+        }
+        return candidates.some(node => {
+            if (!node || typeof node !== 'object') return false;
+            if (node === container || container.contains?.(node)) return true;
+            if (!frameDocument) return false;
+            return node === frameDocument
+                || node.ownerDocument === frameDocument
+                || node === frameDocument.defaultView;
+        });
+    }
+
+    // The note editor is an iframe in this same window. Its Cmd+F and
+    // history chord are delivered here with the frame, or with the caret's
+    // own document, as the target. Either one belongs to the note.
+    shortcutBlockedByForeignFocus(event) {
+        const seen = new Set();
+        const candidates = [
+            event.originalTarget,
+            event.explicitOriginalTarget,
+        ];
+        if (typeof event.composedPath === 'function') {
+            candidates.push(...event.composedPath());
+        }
+        candidates.push(event.target);
+        for (const node of candidates) {
+            if (!node || seen.has(node)) continue;
+            seen.add(node);
+            if (isTextEditingOrigin(node) || isExternalTextFocus(node)) {
+                return true;
+            }
+            const ownerDocument = node.ownerDocument;
+            if (ownerDocument && ownerDocument !== this.document
+                && node.nodeType === 1) {
+                return true;
+            }
+        }
+        const active = this.document.activeElement;
+        return Boolean(
+            active
+            && active !== this.host
+            && isExternalTextFocus(active)
+        );
+    }
+
+    isMarkdownTabForeground() {
+        if (!this.host?.isConnected || this.host.hidden || this.root?.hidden) {
+            return false;
+        }
+        try {
+            const rects = this.host.getClientRects?.() || [];
+            return [...rects].some(rect => (
+                Number(rect.width) > 0 && Number(rect.height) > 0
+            ));
+        }
+        catch {
+            return true;
+        }
+    }
+
+    handleDocumentSearchInputKeydown(event) {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            this.stepDocumentSearch(event.shiftKey ? -1 : 1);
+        }
+    }
+
+    hasOpenReaderMenu() {
+        return this.translationLanguagesOpen
+            || this.readerFontOptionsOpen
+            || this.githubReposOpen
+            || this.typographyOpen
+            || this.documentActionsOpen
+            || this.exportActionsOpen
+            || this.shortcutsPanelOpen;
+    }
+
+    openDocumentSearch() {
+        if (this.destroyed
+            || this.model.status !== 'ready'
+            || this.renderedRenderMode === 'html') {
+            return;
+        }
+        this.setDocumentActionsOpen(false);
+        this.setReaderFontOptionsOpen(false);
+        this.setTranslationLanguagesOpen(false);
+        this.setGitHubReposOpen(false);
+        this.documentSearchOpen = true;
+        this.syncDocumentSearch();
+        this.runDocumentSearch({
+            keepIndex: true,
+            reveal: false,
+        });
+        this.elements.documentSearchInput.focus?.();
+        this.elements.documentSearchInput.select?.();
+    }
+
+    closeDocumentSearch({ restoreFocus = true } = {}) {
+        const wasOpen = this.documentSearchOpen;
+        this.documentSearchOpen = false;
+        this.documentSearchComposing = false;
+        this.searchNavigationRecorded = false;
+        this.editor?.setDocumentSearchHighlights?.({
+            matches: [],
+            activeIndex: -1,
+        });
+        this.syncDocumentSearch();
+        if (wasOpen && restoreFocus) {
+            this.elements.documentSearchToggle.focus?.();
+        }
+    }
+
+    onDocumentSearchQueryChange() {
+        this.documentSearchQuery = String(
+            this.elements.documentSearchInput.value || ''
+        );
+        this.runDocumentSearch({
+            keepIndex: false,
+            reveal: true,
+        });
+    }
+
+    runDocumentSearch({ keepIndex = false, reveal = true } = {}) {
+        const result = searchMarkdownDocument(
+            this.renderedMarkdown || '',
+            this.documentSearchQuery,
+            { chromeRanges: this.renderedChromeRanges }
+        );
+        this.documentSearchResult = result;
+        if (!result.matches.length) {
+            this.documentSearchActiveIndex = -1;
+        }
+        else if (keepIndex && this.documentSearchActiveIndex >= 0) {
+            this.documentSearchActiveIndex = Math.min(
+                this.documentSearchActiveIndex,
+                result.matches.length - 1
+            );
+        }
+        else {
+            this.documentSearchActiveIndex = 0;
+        }
+        this.syncDocumentSearch();
+        this.editor?.setDocumentSearchHighlights?.({
+            matches: result.matches,
+            activeIndex: this.documentSearchActiveIndex,
+        });
+        const active = result.matches[this.documentSearchActiveIndex];
+        if (reveal && active) {
+            this.recordSearchNavigationPoint();
+            this.editor?.scrollToOffset?.(active.from);
+        }
+    }
+
+    stepDocumentSearch(direction) {
+        const matches = this.documentSearchResult.matches;
+        if (!this.documentSearchOpen || !matches.length) return;
+        const count = matches.length;
+        const current = this.documentSearchActiveIndex < 0
+            ? (direction > 0 ? -1 : 0)
+            : this.documentSearchActiveIndex;
+        this.documentSearchActiveIndex = (current + direction + count) % count;
+        this.syncDocumentSearch();
+        this.editor?.setDocumentSearchHighlights?.({
+            matches,
+            activeIndex: this.documentSearchActiveIndex,
+        });
+        this.recordSearchNavigationPoint();
+        this.editor?.scrollToOffset?.(
+            matches[this.documentSearchActiveIndex].from
+        );
+    }
+
+    // Stepping through matches is one trip: record where the search started
+    // once, so a single "back" returns there instead of replaying every match.
+    recordSearchNavigationPoint() {
+        if (this.searchNavigationRecorded) return;
+        this.searchNavigationRecorded = true;
+        this.recordNavigationPoint();
+    }
+
+    syncDocumentSearch() {
+        const open = this.documentSearchOpen;
+        this.elements.documentSearchPanel.hidden = !open;
+        this.elements.documentSearchToggle.setAttribute(
+            'aria-expanded',
+            String(open)
+        );
+        this.elements.documentSearchPrevious.disabled = !this.documentSearchResult
+            .matches.length;
+        this.elements.documentSearchNext.disabled = !this.documentSearchResult
+            .matches.length;
+        if (!open) return;
+        if (this.elements.documentSearchInput.value !== this.documentSearchQuery) {
+            this.elements.documentSearchInput.value = this.documentSearchQuery;
+        }
+        const total = this.documentSearchResult.matches.length;
+        const current = this.documentSearchActiveIndex >= 0
+            ? this.documentSearchActiveIndex + 1
+            : 0;
+        if (!this.documentSearchQuery) {
+            this.elements.documentSearchCount.textContent = '';
+            return;
+        }
+        if (!total) {
+            this.elements.documentSearchCount.textContent = this.t(
+                'viewer.findNone'
+            );
+            return;
+        }
+        this.elements.documentSearchCount.textContent = this.t(
+            this.documentSearchResult.truncated
+                ? 'viewer.findCountTruncated'
+                : 'viewer.findCount',
+            { current, total }
+        );
+    }
+
+    syncContentVisibility(visible) {
+        this.elements.workspace.hidden = !visible;
+    }
+
+    syncNavigationBack() {
+        this.elements.navigationBack.disabled = !this.navigationBackAvailable;
+        this.elements.navigationForward.disabled
+            = !this.navigationForwardAvailable;
+    }
+
+    handleNavigationShortcut(event, { requireForeground = false } = {}) {
+        if (this.destroyed || event.isComposing) return;
+        const direction = navigationChord(event);
+        if (!direction) return;
+        if (requireForeground && !this.isMarkdownTabForeground()) return;
+        if (requireForeground && this.shortcutBlockedByForeignFocus(event)) {
+            return;
+        }
+        const origin = event.composedPath?.()[0] || event.target;
+        if (isTextEditingOrigin(origin)) return;
+        const back = direction === 'back';
+        const available = back
+            ? this.navigationBackAvailable
+            : this.navigationForwardAvailable;
+        if (!available) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (back) this.editor.goNavigationBack?.();
+        else this.editor.goNavigationForward?.();
+    }
+
+    // Landmark jumps and the shortcut cheat sheet share one entry point, so
+    // the guard chain runs once and in one order. The listener is on the
+    // Markdown shadow root, so a key only arrives here when that view has
+    // focus. Text fields inside the view (find, note search, a comment)
+    // still keep the key.
+    handleReaderJumpShortcut(event) {
+        if (this.destroyed || event.isComposing) return;
+        if (isShortcutsPanelShortcut(event)) {
+            if (this.shortcutsPanelOpen) return;
+            const origin = event.composedPath?.()[0] || event.target;
+            if (isTextEditingOrigin(origin)) return;
+            consumeDocumentSearchShortcut(event);
+            this.openShortcutsPanel();
+            return;
+        }
+        if (this.shortcutsPanelOpen
+            || this.hasOpenReaderMenu()
+            || this.documentSearchOpen
+            || this.model?.correctionMode === true) {
+            return;
+        }
+        const origin = event.composedPath?.()[0] || event.target;
+        if (isTextEditingOrigin(origin)) return;
+        if (this.model?.status !== 'ready' || this.renderedRenderMode === 'html') {
+            return;
+        }
+        if (isNextHeadingShortcut(event)) {
+            consumeDocumentSearchShortcut(event);
+            this.jumpToLandmark('next');
+            return;
+        }
+        if (isPreviousHeadingShortcut(event)) {
+            consumeDocumentSearchShortcut(event);
+            this.jumpToLandmark('previous');
+            return;
+        }
+        if (isNextAssetShortcut(event)) {
+            consumeDocumentSearchShortcut(event);
+            this.jumpToLandmark('next', LANDMARK_FILTER_FIGURE);
+            return;
+        }
+        if (isPreviousAssetShortcut(event)) {
+            consumeDocumentSearchShortcut(event);
+            this.jumpToLandmark('previous', LANDMARK_FILTER_FIGURE);
+            return;
+        }
+        if (isNextNoteShortcut(event)) {
+            consumeDocumentSearchShortcut(event);
+            this.jumpToAnnotationLandmark('next');
+            return;
+        }
+        if (isPreviousNoteShortcut(event)) {
+            consumeDocumentSearchShortcut(event);
+            this.jumpToAnnotationLandmark('previous');
+        }
+    }
+
+    // Annotation chords are delivered on the window so they work before the
+    // reading surface has the caret. A note editor and a text field in this
+    // view still keep the key.
+    handleAnnotationShortcut(event) {
+        if (this.destroyed || event.isComposing) return;
+        if (!isNextNoteShortcut(event) && !isPreviousNoteShortcut(event)) {
+            return;
+        }
+        if (!this.isMarkdownTabForeground()) return;
+        if (this.isHostedNoteEvent(event)) return;
+        const origin = event.composedPath?.()[0] || event.target;
+        if (isTextEditingOrigin(origin)
+            && (this.mount?.contains?.(origin)
+                || this.host?.contains?.(origin))) {
+            return;
+        }
+        this.handleReaderJumpShortcut(event);
+    }
+
+    locateAnnotation(annotationID) {
+        const entry = orderedAnnotationEntries(this.displayedAnnotationOverlay)
+            .find(({ annotation, matched }) => (
+                matched
+                && String(annotation?.id || '') === String(annotationID || '')
+            ));
+        if (!entry) return;
+        const offset = firstAnnotationOffset(
+            entry.annotation,
+            this.displayedMarkdownLength
+        );
+        if (offset === null) return;
+        const range = (entry.annotation.ranges || []).find(item => (
+            item?.from === offset
+        )) || null;
+        this.locateMarkdownOffset(offset, range);
+    }
+
+    jumpToAnnotationLandmark(direction) {
+        const notes = this.ensureLandmarkItems()
+            .filter(item => item.type === LANDMARK_FILTER_NOTE);
+        const target = direction === 'previous'
+            ? previousLandmark(notes, this.activeNavigationOffset)
+            : nextLandmark(notes, this.activeNavigationOffset);
+        if (!target) return;
+        this.locateMarkdownOffset(
+            target.offset,
+            this.annotationRangeAt(target.offset)
+        );
+    }
+
+    // Center the annotation and flash its range. Line-top scrolling is enough
+    // for a heading, but an annotation in the middle of a paragraph has to
+    // land in the reading area or the reader cannot tell that it moved.
+    locateMarkdownOffset(offset, range = null) {
+        const position = Number(offset);
+        if (!Number.isFinite(position)) return;
+        this.recordNavigationPoint();
+        this.syncActiveNavigation(position);
+        this.editor?.scrollToOffset?.(position, { align: 'center' });
+        const end = Number(range?.to);
+        if (Number.isFinite(end) && end > position) {
+            this.editor?.flashRange?.(position, end);
+        }
+    }
+
+    annotationRangeAt(offset) {
+        const target = Math.trunc(Number(offset));
+        if (!Number.isFinite(target)) return null;
+        for (const { annotation, matched } of orderedAnnotationEntries(
+            this.displayedAnnotationOverlay
+        )) {
+            if (!matched) continue;
+            const start = firstAnnotationOffset(
+                annotation,
+                this.displayedMarkdownLength
+            );
+            if (start !== target) continue;
+            return (annotation.ranges || []).find(item => item?.from === start)
+                || null;
+        }
+        return null;
+    }
+
+    // Jumps that take the reader away from where they are call this first, so
+    // "back" returns to the place the jump started from.
+    recordNavigationPoint() {
+        this.editor?.recordNavigationPoint?.();
+    }
+
+    // Merge the outline, figure and note offsets once per document change,
+    // not once per keypress. syncOutline/syncNotes reset the cache.
+    ensureLandmarkItems() {
+        if (!Array.isArray(this.landmarkItems)) {
+            this.landmarkItems = mergeLandmarks({
+                headings: this.outlineHeadingItems(),
+                assets: this.outlineAssetItems(),
+                noteOffsets: this.noteNavigationOffsets,
+            });
+        }
+        return this.landmarkItems;
+    }
+
+    jumpToLandmark(direction, filterType = null) {
+        const items = this.ensureLandmarkItems();
+        const filtered = filterType
+            ? items.filter(item => item.type === filterType)
+            : items;
+        const target = direction === 'previous'
+            ? previousLandmark(filtered, this.activeNavigationOffset)
+            : nextLandmark(filtered, this.activeNavigationOffset);
+        if (!target) return;
+        this.recordNavigationPoint();
+        this.syncActiveNavigation(target.offset);
+        this.editor?.scrollToOffset?.(target.offset);
+    }
+
+    // The cheat sheet is a passive reference panel: it blocks the landmark
+    // keys while open, and every close path hands focus back.
+    openShortcutsPanel() {
+        if (this.shortcutsPanelOpen) return;
+        this.shortcutsPanelOpen = true;
+        this.setDocumentActionsOpen(false);
+        this.setReaderFontOptionsOpen(false);
+        this.setTranslationLanguagesOpen(false);
+        this.setGitHubReposOpen(false);
+        this.setTypographyOpen(false);
+        const panel = this.elements.shortcutsPanel;
+        panel.hidden = false;
+        this.shortcutsPanelRestoreFocus
+            = this.document.activeElement instanceof this.ownerWindow.HTMLElement
+                ? this.document.activeElement
+                : null;
+        this.elements.shortcutsClose?.focus?.();
+    }
+
+    closeShortcutsPanel({ restoreFocus = true } = {}) {
+        if (!this.shortcutsPanelOpen) return;
+        this.shortcutsPanelOpen = false;
+        this.elements.shortcutsPanel.hidden = true;
+        const restore = this.shortcutsPanelRestoreFocus;
+        this.shortcutsPanelRestoreFocus = null;
+        if (restoreFocus && restore?.isConnected) restore.focus?.();
+    }
+
+    toggleShortcutsPanel(open) {
+        if (open) this.openShortcutsPanel();
+        else this.closeShortcutsPanel();
+    }
+
+    renderShortcutsPanelContent() {
+        const panel = this.elements.shortcutsPanel;
+        if (!panel) return;
+        const groups = readerShortcutGroups({
+            isMac: this.ownerWindow?.navigator?.platform
+                ?.toLowerCase?.()
+                ?.includes?.('mac') === true,
+        });
+        const body = panel.querySelector('.mktero-shortcuts-groups');
+        if (!body) return;
+        body.replaceChildren();
+        for (const group of groups) {
+            const heading = this.createElement(
+                'h3',
+                { class: 'mktero-shortcuts-group-title' },
+                this.t(group.groupKey)
+            );
+            const list = this.createElement('dl', {
+                class: 'mktero-shortcuts-list',
+            });
+            for (const item of group.items) {
+                const term = this.createElement('dt', {});
+                term.appendChild(this.createElement(
+                    'kbd',
+                    { class: 'mktero-shortcut-key' },
+                    item.keys
+                ));
+                const description = this.createElement(
+                    'dd',
+                    { class: 'mktero-shortcut-label' },
+                    this.t(item.labelKey)
+                );
+                list.appendChild(term);
+                list.appendChild(description);
+            }
+            body.appendChild(heading);
+            body.appendChild(list);
+        }
+    }
+
+    setReadingProgress(progress) {
+        const { readingProgress, readingProgressBar } = this.elements || {};
+        if (!readingProgress || !readingProgressBar) return;
+        if (!Number.isFinite(progress)) {
+            readingProgress.hidden = true;
+            return;
+        }
+        const percent = Math.round(Math.min(1, Math.max(0, progress)) * 100);
+        readingProgress.hidden = false;
+        readingProgressBar.style.width = `${percent}%`;
+        readingProgress.setAttribute('aria-valuenow', String(percent));
+        readingProgress.setAttribute(
+            'aria-valuetext',
+            this.t('viewer.readingProgressValue', { percent })
+        );
+    }
+
+    // Split in two because `render` runs on every model update, including every
+    // translation progress delta. The static part is ~105 attribute writes that
+    // only a locale change can invalidate; the action labels are the only ones
+    // that follow the model.
+    syncLocalization() {
+        const language = typeof this.localization?.language === 'string'
+            ? this.localization.language
+            : null;
+        if (language === null || language !== this.renderedLocalizationLanguage) {
+            this.renderedLocalizationLanguage = language;
+            // Action labels are localized too, so a new language has to rewrite
+            // them even when the model did not move.
+            this.renderedActionLabelSignature = null;
+            this.syncStaticLocalization();
+            // The cheat sheet rebuilds from the localization, so a language
+            // switch re-renders it; an open panel picks the new language live.
+            this.renderShortcutsPanelContent();
+        }
+        this.syncActionLabels();
+        // The reader font picker follows the active translation view, not the
+        // locale, so it has to be re-synced on every render.
+        this.setReaderFont(this.readerFont);
+    }
+
+    syncActionLabels() {
+        const correctionLabel = this.t(this.model.correctionMode
+            ? 'revision.finish'
+            : 'revision.start');
+        const translationLabelKey = translationActionLabelKey(this.model);
+        const translationLabel = this.model.translationStatus === 'loading'
+            ? this.t(translationLabelKey, {
+                stage: this.t(
+                    `ai.translationStage.${this.model.translationStage || 'preparing'}`
+                ),
+            })
+            : this.t(translationLabelKey);
+        const translateButtonLabel = this.model.translationStatus === 'loading'
+            ? this.t('ai.cancelDocumentTranslationCompact')
+            : translationLabel;
+        const signature = [
+            correctionLabel,
+            translationLabel,
+            translateButtonLabel,
+        ].join('\u0000');
+        if (signature === this.renderedActionLabelSignature) return;
+        this.renderedActionLabelSignature = signature;
+        this.elements.correctionToggle.setAttribute(
+            'aria-label',
+            correctionLabel
+        );
+        this.elements.correctionToggle.setAttribute('title', correctionLabel);
+        this.elements.correctionToggleLabel.textContent = correctionLabel;
+        this.elements.translateDocument.setAttribute(
+            'aria-label',
+            translationLabel
+        );
+        this.elements.translateDocument.setAttribute('title', translationLabel);
+        this.elements.translateDocumentLabel.textContent = translateButtonLabel;
+    }
+
+    syncStaticLocalization() {
+        this.host.setAttribute('aria-label', this.t('viewer.label'));
+        this.elements.progressHeadingLabel.textContent = this.t('loading.progress');
+        this.elements.editorSection.setAttribute(
+            'aria-label',
+            this.t('viewer.readOnly')
+        );
+        this.elements.editorActions.setAttribute(
+            'aria-label',
+            this.t('viewer.toolbar')
+        );
+        this.elements.documentSearchToggle.setAttribute(
+            'aria-label',
+            this.t('viewer.find')
+        );
+        this.elements.documentSearchToggle.setAttribute(
+            'title',
+            this.t('viewer.find')
+        );
+        this.elements.sourcePeekLabel.textContent = this.t(
+            'viewer.sourcePeekToggle'
+        );
+        this.elements.typographyToggle.setAttribute(
+            'aria-label',
+            this.t('viewer.typography')
+        );
+        this.elements.typographyToggle.setAttribute(
+            'title',
+            this.t('viewer.typography')
+        );
+        this.elements.typographyPanel.setAttribute(
+            'aria-label',
+            this.t('viewer.typography')
+        );
+        this.elements.readerLineHeightLabel.textContent = this.t(
+            'viewer.lineHeight'
+        );
+        this.elements.readerWidthLabel.textContent = this.t('viewer.width');
+        this.elements.readerAlignmentLabel.textContent = this.t(
+            'viewer.alignment'
+        );
+        this.syncTypographySegmentLabels(
+            this.elements.readerLineHeightGroup,
+            MARKDOWN_READER_LINE_HEIGHT_OPTIONS
+        );
+        this.syncTypographySegmentLabels(
+            this.elements.readerWidthGroup,
+            MARKDOWN_READER_WIDTH_OPTIONS
+        );
+        this.syncTypographySegmentLabels(
+            this.elements.readerAlignmentGroup,
+            MARKDOWN_READER_ALIGNMENT_OPTIONS
+        );
+        this.syncFocusModeControls();
+        this.elements.documentSearchPanel.setAttribute(
+            'aria-label',
+            this.t('viewer.find')
+        );
+        this.elements.documentSearchInput.setAttribute(
+            'aria-label',
+            this.t('viewer.find')
+        );
+        this.elements.documentSearchInput.setAttribute(
+            'placeholder',
+            this.t('viewer.findPlaceholder')
+        );
+        this.elements.documentSearchPrevious.setAttribute(
+            'aria-label',
+            this.t('viewer.findPrevious')
+        );
+        this.elements.documentSearchPrevious.setAttribute(
+            'title',
+            this.t('viewer.findPrevious')
+        );
+        this.elements.documentSearchNext.setAttribute(
+            'aria-label',
+            this.t('viewer.findNext')
+        );
+        this.elements.documentSearchNext.setAttribute(
+            'title',
+            this.t('viewer.findNext')
+        );
+        this.elements.documentSearchClose.setAttribute(
+            'aria-label',
+            this.t('viewer.findClose')
+        );
+        this.elements.documentSearchClose.setAttribute(
+            'title',
+            this.t('viewer.findClose')
+        );
+        this.syncNavigationLabels();
+        this.elements.readingProgress.setAttribute(
+            'aria-label',
+            this.t('viewer.readingProgress')
+        );
+        this.elements.actionMenu.setAttribute(
+            'aria-label',
+            this.t('viewer.documentActions')
+        );
+        this.elements.exportMenu.setAttribute(
+            'aria-label',
+            this.t('viewer.exportActions')
+        );
+        this.elements.actionToggle.setAttribute(
+            'aria-label',
+            this.t('viewer.documentActionsToggle')
+        );
+        this.elements.actionToggle.setAttribute(
+            'title',
+            this.t('viewer.documentActionsToggle')
+        );
+        this.elements.citationGraphButton.setAttribute(
+            'aria-label',
+            this.t('viewer.openCitationGraph')
+        );
+        this.elements.citationGraphButton.setAttribute(
+            'title',
+            this.t('viewer.openCitationGraph')
+        );
+        this.elements.githubReposButton.setAttribute(
+            'aria-label',
+            this.t('viewer.openGitHubRepositories')
+        );
+        this.elements.githubReposButton.setAttribute(
+            'title',
+            this.t('viewer.openGitHubRepositories')
+        );
+        this.elements.sourcePeek.setAttribute(
+            'aria-label',
+            this.t('viewer.sourcePeekOpen')
+        );
+        this.elements.sourcePeek.setAttribute(
+            'title',
+            this.t('viewer.sourcePeekOpen')
+        );
+        this.elements.githubReposMenu.setAttribute(
+            'aria-label',
+            this.t('viewer.githubRepositories')
+        );
+        this.elements.reparse.setAttribute('aria-label', this.t('viewer.reparse'));
+        this.elements.reparse.setAttribute('title', this.t('viewer.reparse'));
+        this.elements.saveSnapshot.setAttribute(
+            'aria-label',
+            this.t('viewer.saveSnapshot')
+        );
+        this.elements.saveSnapshot.setAttribute(
+            'title',
+            this.t('viewer.saveSnapshot')
+        );
+        this.elements.exportMarkdown.setAttribute(
+            'aria-label',
+            this.t('viewer.exportMarkdown')
+        );
+        this.elements.exportMarkdown.setAttribute(
+            'title',
+            this.t('viewer.exportMarkdown')
+        );
+        this.elements.reparseLabel.textContent = this.t(
+            'viewer.reparseShort'
+        );
+        this.elements.saveSnapshotLabel.textContent = this.t(
+            'viewer.saveSnapshotShort'
+        );
+        this.elements.exportMarkdownLabel.textContent = this.t(
+            'viewer.exportMarkdownShort'
+        );
+        this.elements.exportObsidian.setAttribute(
+            'aria-label',
+            this.t('viewer.exportObsidian')
+        );
+        this.elements.exportObsidian.setAttribute(
+            'title',
+            this.t('viewer.exportObsidian')
+        );
+        this.elements.exportObsidianLabel.textContent = this.t(
+            'viewer.exportObsidianShort'
+        );
+        this.elements.openObsidian.setAttribute(
+            'aria-label',
+            this.t('viewer.openObsidian')
+        );
+        this.elements.openObsidian.setAttribute(
+            'title',
+            this.t('viewer.openObsidian')
+        );
+        this.elements.openObsidianLabel.textContent = this.t(
+            'viewer.openObsidianShort'
+        );
+        this.elements.exportEpub.setAttribute(
+            'aria-label',
+            this.t('viewer.exportEpub')
+        );
+        this.elements.exportEpub.setAttribute(
+            'title',
+            this.t('viewer.exportEpub')
+        );
+        this.elements.exportEpubLabel.textContent = this.t(
+            'viewer.exportEpubShort'
+        );
+        for (const button of [
+            this.elements.reportProblem,
+            this.elements.errorReport,
+        ]) {
+            button.setAttribute('aria-label', this.t('diagnostics.actionAria'));
+            button.setAttribute('title', this.t('diagnostics.actionAria'));
+        }
+        this.elements.reportProblemLabel.textContent = this.t(
+            'diagnostics.action'
+        );
+        this.elements.errorReport.querySelector('.message-action-label')
+            .replaceChildren(this.t('diagnostics.action'));
+        this.elements.retranslateDocument.setAttribute(
+            'aria-label',
+            this.t('ai.retranslateDocument')
+        );
+        this.elements.retranslateDocument.setAttribute(
+            'title',
+            this.t('ai.retranslateDocument')
+        );
+        this.elements.retranslateDocumentLabel.textContent = this.t(
+            'ai.retranslateDocument'
+        );
+        this.elements.correctionFinish.textContent = this.t('revision.finish');
+        this.elements.translationViewLabel.textContent = this.t(
+            'ai.translationViewLabel'
+        );
+        for (const label of this.elements.translationViewLabels) {
+            label.textContent = this.t(label.getAttribute('data-i18n'));
+        }
+        this.elements.translationLanguageOptions.setAttribute(
+            'aria-label',
+            this.t('ai.translationLanguages')
+        );
+        this.elements.previousTranslationFailure.setAttribute(
+            'aria-label',
+            this.t('ai.previousTranslationFailure')
+        );
+        this.elements.previousTranslationFailure.setAttribute(
+            'title',
+            this.t('ai.previousTranslationFailure')
+        );
+        this.elements.nextTranslationFailure.setAttribute(
+            'aria-label',
+            this.t('ai.nextTranslationFailure')
+        );
+        this.elements.nextTranslationFailure.setAttribute(
+            'title',
+            this.t('ai.nextTranslationFailure')
+        );
+        this.elements.correctionUndoMessage.textContent = this.t(
+            'revision.deletedUndo'
+        );
+        this.elements.correctionUndoButton.textContent = this.t(
+            'revision.undoDelete'
+        );
+        this.elements.correctionUndoButton.setAttribute(
+            'aria-label',
+            this.t('revision.undoDeleteLabel')
+        );
+        this.elements.correctionUndoButton.setAttribute(
+            'title',
+            this.t('revision.undoDeleteLabel')
+        );
+        this.elements.restoreCorrections.setAttribute(
+            'aria-label',
+            this.t('revision.restoreAll')
+        );
+        this.elements.restoreCorrections.setAttribute(
+            'title',
+            this.t('revision.restoreAll')
+        );
+        this.elements.restoreCorrectionsLabel.textContent = this.t(
+            'revision.restoreAll'
+        );
+        this.elements.errorSettings.textContent = this.t('viewer.openSettings');
+        this.elements.errorSettings.setAttribute(
+            'aria-label',
+            this.t('viewer.openSettings')
+        );
+        this.elements.errorSettings.setAttribute(
+            'title',
+            this.t('viewer.openSettings')
+        );
+        this.elements.warningSettings.textContent = this.t('viewer.openSettings');
+        this.elements.warningSettings.setAttribute(
+            'aria-label',
+            this.t('viewer.openSettings')
+        );
+        this.elements.warningSettings.setAttribute(
+            'title',
+            this.t('viewer.openSettings')
+        );
+        this.elements.warningDismiss?.setAttribute(
+            'aria-label',
+            this.t('viewer.dismissWarning')
+        );
+        this.elements.warningDismiss?.setAttribute(
+            'title',
+            this.t('viewer.dismissWarning')
+        );
+        this.elements.readerFontSizeLabel.textContent = this.t(
+            'viewer.textSize'
+        );
+        this.elements.readerFontDecrease.setAttribute(
+            'aria-label',
+            this.t('viewer.textSizeDecrease')
+        );
+        this.elements.readerFontDecrease.setAttribute(
+            'title',
+            this.t('viewer.textSizeDecrease')
+        );
+        this.elements.readerFontIncrease.setAttribute(
+            'aria-label',
+            this.t('viewer.textSizeIncrease')
+        );
+        this.elements.readerFontIncrease.setAttribute(
+            'title',
+            this.t('viewer.textSizeIncrease')
+        );
+        this.elements.readerFontFamilyLabel.textContent = this.t(
+            'viewer.textFont'
+        );
+        this.elements.readerFontOptions.setAttribute(
+            'aria-label',
+            this.t('viewer.textFont')
+        );
+        for (const label of this.elements.readerFontOptions.querySelectorAll(
+            '[data-i18n]'
+        )) {
+            const key = label.getAttribute('data-i18n');
+            if (key) label.textContent = this.t(key);
+        }
+        this.setReaderFontSize(this.readerFontSize);
+        this.setReaderLineHeight(this.readerLineHeight);
+        this.setReaderWidth(this.readerWidth);
+        this.setReaderAlignment(this.readerAlignment);
+        this.syncSourcePeekToggle();
+        this.elements.outline.setAttribute('aria-label', this.t('viewer.outline'));
+        this.elements.outlineTitleLabel.textContent = this.t(
+            'viewer.outlineTitle'
+        );
+        this.elements.outlineSegments.setAttribute(
+            'aria-label',
+            this.t('viewer.outlineSections')
+        );
+        for (const button of this.elements.outlineSegmentButtons) {
+            const segment = button.getAttribute('data-outline-segment');
+            button.textContent = this.t(
+                OUTLINE_SEGMENT_LABEL_KEYS[segment] || 'viewer.outlineHeadings'
+            );
+        }
+        this.renderOutlineList();
+        this.syncNoteListLabels();
+        this.zoteroNotesPanel?.syncLocalization();
+        this.sideReaderPanel?.syncLocalization();
+        this.syncRightSidebarTabs();
+        this.referencesPanel?.render();
+        this.syncSidePanelControlLabels('outline');
+        this.syncSidePanelControlLabels('notes');
+    }
+
+    syncDocumentActions(model, loadingView) {
+        const reparseAvailable = typeof model.onReparse === 'function';
+        const figureRestorationPending = model.figureRestoration?.status === 'pending';
+        // Output actions stay visible while figures are being restored, and
+        // only become enabled afterwards, so the toolbar does not shift when
+        // restoration finishes.
+        const saveSupported = typeof model.onSaveSnapshot === 'function'
+            && model.renderMode !== 'html';
+        const exportSupported = model.status === 'ready'
+            && model.renderMode !== 'html'
+            && typeof model.onExportMarkdown === 'function';
+        const obsidianSupported = model.status === 'ready'
+            && model.renderMode !== 'html'
+            && typeof model.onExportObsidian === 'function';
+        const openObsidianSupported = model.status === 'ready'
+            && model.renderMode !== 'html'
+            && typeof model.onOpenObsidian === 'function';
+        const epubSupported = model.status === 'ready'
+            && model.renderMode !== 'html'
+            && typeof model.onExportEpub === 'function';
+        const saveAvailable = saveSupported && !figureRestorationPending;
+        const exportAvailable = exportSupported && !figureRestorationPending;
+        const obsidianAvailable = obsidianSupported
+            && !figureRestorationPending;
+        const openObsidianAvailable = openObsidianSupported
+            && !figureRestorationPending;
+        const epubAvailable = epubSupported && !figureRestorationPending;
+        const outputSupported = saveSupported
+            || exportSupported
+            || obsidianSupported
+            || epubSupported;
+        const correctionAvailable = model.status === 'ready'
+            && model.renderMode !== 'html'
+            && Array.isArray(model.editableBlocks)
+            && model.editableBlocks.length > 0
+            && typeof model.onSetCorrectionMode === 'function'
+            && typeof model.onCommitCorrection === 'function';
+        const restoreAvailable = model.status === 'ready'
+            && model.renderMode !== 'html'
+            && model.hasCorrections
+            && typeof model.onRestoreAllCorrections === 'function';
+        const translationAvailable = model.status === 'ready'
+            && model.renderMode !== 'html'
+            && typeof model.onTranslateDocument === 'function';
+        const citationGraphAvailable = model.status === 'ready'
+            && typeof model.onOpenCitationGraph === 'function';
+        const reportAvailable = model.status === 'ready'
+            && typeof model.onReportProblem === 'function';
+        // The overflow menu holds only what is in it. Translation and the
+        // citation graph live on the toolbar itself, and the output actions
+        // have their own Save and export button unless the pane is narrow.
+        const exportToolbarAvailable = outputSupported
+            && !this.exportActionsCompact;
+        const documentActionsAvailable = reparseAvailable
+            || (outputSupported && this.exportActionsCompact)
+            || correctionAvailable
+            || restoreAvailable
+            || reportAvailable;
+        const readerControlsAvailable = model.status === 'ready'
+            || loadingView.preserveContent;
+        const toolbarAvailable = documentActionsAvailable
+            || exportToolbarAvailable
+            || readerControlsAvailable
+            || translationAvailable
+            || citationGraphAvailable;
+        const reparsing = loadingView.visible && loadingView.preserveContent;
+        const activeElement = this.mount.activeElement;
+        const readerControlHadFocus = Boolean(activeElement)
+            && this.elements.readerControls.contains(activeElement);
+        if (!readerControlsAvailable) {
+            this.setReaderFontOptionsOpen(false);
+            this.setTypographyOpen(false);
+            if (readerControlHadFocus) {
+                if (toolbarAvailable && !this.documentActionBusy) {
+                    this.elements.actionToggle.focus?.();
+                }
+                else {
+                    activeElement.blur?.();
+                }
+            }
+        }
+        this.elements.editorActions.hidden = !toolbarAvailable;
+        this.elements.reparse.hidden = !reparseAvailable;
+        this.elements.saveSnapshot.hidden = !saveSupported;
+        this.elements.exportMarkdown.hidden = !exportSupported;
+        this.elements.exportObsidian.hidden = !obsidianSupported;
+        this.elements.openObsidian.hidden = !openObsidianSupported;
+        this.elements.exportEpub.hidden = !epubSupported;
+        this.elements.reportProblem.hidden = !reportAvailable;
+        this.elements.reportProblem.disabled = !reportAvailable;
+        this.elements.correctionToggle.hidden = !correctionAvailable;
+        if (!translationAvailable) {
+            this.elements.translationProgress.hidden = true;
+        }
+        this.elements.restoreCorrections.hidden = !restoreAvailable;
+        this.elements.actionToggle.hidden = !documentActionsAvailable;
+        this.elements.exportActions.hidden = !exportToolbarAvailable;
+        this.elements.exportToggle.hidden = !exportToolbarAvailable;
+        this.elements.citationGraphButton.hidden = !citationGraphAvailable;
+        this.elements.citationGraphButton.disabled = !citationGraphAvailable
+            || Boolean(this.documentActionBusy);
+        this.syncGitHubRepositories(model, citationGraphAvailable);
+        this.elements.readerResources.hidden = this.elements.githubRepos.hidden
+            && this.elements.citationGraphButton.hidden;
+        this.elements.readerResources.classList.toggle(
+            'has-document-actions',
+            documentActionsAvailable || exportToolbarAvailable
+        );
+        for (const group of this.elements.actionGroups) {
+            group.hidden = [...group.children].every(action => action.hidden);
+        }
+        this.elements.readerFontSize.hidden = !readerControlsAvailable;
+        this.elements.readerFontFamily.hidden = !readerControlsAvailable;
+        this.elements.typography.hidden = !readerControlsAvailable;
+        this.elements.typographyToggle.hidden = !readerControlsAvailable;
+        this.syncNavigationBack();
+        this.elements.reparse.disabled = !reparseAvailable
+            || loadingView.visible
+            || Boolean(this.documentActionBusy);
+        this.elements.saveSnapshot.disabled = !saveAvailable
+            || loadingView.visible
+            || Boolean(this.documentActionBusy);
+        this.elements.exportMarkdown.disabled = !exportAvailable
+            || loadingView.visible
+            || Boolean(this.documentActionBusy);
+        this.elements.exportObsidian.disabled = !obsidianAvailable
+            || loadingView.visible
+            || Boolean(this.documentActionBusy);
+        this.elements.openObsidian.disabled = !openObsidianAvailable
+            || loadingView.visible
+            || Boolean(this.documentActionBusy);
+        this.elements.exportEpub.disabled = !epubAvailable
+            || loadingView.visible
+            || Boolean(this.documentActionBusy);
+        const pendingLabel = this.t('viewer.figureRestorationPending');
+        for (const [action, labelKey] of [
+            [this.elements.saveSnapshot, 'viewer.saveSnapshot'],
+            [this.elements.exportMarkdown, 'viewer.exportMarkdown'],
+            [this.elements.exportObsidian, 'viewer.exportObsidian'],
+            [this.elements.exportEpub, 'viewer.exportEpub'],
+        ]) {
+            action.setAttribute(
+                'title',
+                figureRestorationPending ? pendingLabel : this.t(labelKey)
+            );
+        }
+        const outputBusy = [
+            'saveSnapshot',
+            'exportMarkdown',
+            'exportObsidian',
+            'exportEpub',
+        ].includes(this.documentActionBusy);
+        const outputEnabled = (saveAvailable || exportAvailable
+            || obsidianAvailable || epubAvailable)
+            && !loadingView.visible;
+        this.elements.exportToggle.disabled = !outputEnabled
+            || Boolean(this.documentActionBusy);
+        const exportToggleLabel = figureRestorationPending
+            ? pendingLabel
+            : this.t('viewer.exportActionsToggle');
+        this.elements.exportToggle.setAttribute('title', exportToggleLabel);
+        this.elements.exportToggle.setAttribute('aria-label', exportToggleLabel);
+        this.elements.exportToggle.setAttribute('aria-busy', String(outputBusy));
+        this.elements.exportToggle.classList.toggle('is-busy', outputBusy);
+        if (outputBusy) {
+            this.elements.exportIdleIcon.setAttribute('hidden', 'hidden');
+            this.elements.exportBusyIcon.removeAttribute('hidden');
+        }
+        else {
+            this.elements.exportIdleIcon.removeAttribute('hidden');
+            this.elements.exportBusyIcon.setAttribute('hidden', 'hidden');
+        }
+        this.elements.correctionToggle.disabled = !correctionAvailable
+            || loadingView.visible
+            || Boolean(this.documentActionBusy);
+        this.elements.correctionFinish.disabled = loadingView.visible
+            || Boolean(this.documentActionBusy);
+        const translationReady = hasAvailableTranslation(model);
+        const completeTranslationReady = hasCompleteTranslation(model);
+        const translating = model.translationStatus === 'loading';
+        const partial = model.translationStatus === 'partial'
+            || translating && (model.translationFailedBlocks || []).length > 0;
+        this.syncTranslatedViewLabel(model, translationReady);
+        this.syncTranslationLanguageOptions(model, translationReady);
+        this.elements.translationViewLabel.hidden = !translationReady;
+        this.elements.translationView.hidden = !translationReady;
+        this.elements.translationFailureNavigation.hidden = !partial;
+        this.elements.translateDocument.hidden = completeTranslationReady
+            || translationReady
+            && !partial
+            && !translating;
+        this.elements.retranslateDocument.hidden = !translationReady;
+        this.elements.retranslateDocument.disabled = !translationReady
+            || translating
+            || loadingView.visible
+            || Boolean(this.documentActionBusy);
+        this.elements.translateDocument.disabled = !translationAvailable
+            || loadingView.visible
+            || (Boolean(this.documentActionBusy)
+                && model.translationStatus !== 'loading');
+        const translationViewDisabled = !translationAvailable
+            || !translationReady
+            || loadingView.visible
+            || Boolean(this.documentActionBusy);
+        for (const button of this.elements.translationViewButtons) {
+            button.disabled = translationViewDisabled;
+        }
+        if (translationViewDisabled) this.setTranslationLanguagesOpen(false);
+        const translationView = translationReady
+            ? model.translationView || 'original'
+            : 'original';
+        for (const button of this.elements.translationViewButtons) {
+            const selected = button.getAttribute('data-translation-view')
+                === translationView;
+            button.setAttribute('aria-checked', String(selected));
+            button.setAttribute('tabindex', selected ? '0' : '-1');
+        }
+        this.elements.translateDocument.setAttribute(
+            'aria-busy',
+            String(model.translationStatus === 'loading')
+        );
+        this.elements.translateDocument.classList.toggle(
+            'is-translating',
+            translating
+        );
+        this.elements.editorActions.classList.toggle(
+            'is-translating',
+            translating
+        );
+        if (translating) {
+            this.elements.translationIdleIcon.setAttribute('hidden', 'hidden');
+            this.elements.translationLoadingIcon.removeAttribute('hidden');
+        }
+        else {
+            this.elements.translationIdleIcon.removeAttribute('hidden');
+            this.elements.translationLoadingIcon.setAttribute('hidden', 'hidden');
+        }
+        this.syncTranslationStatus(model, {
+            translating,
+            partial,
+            translationReady,
+        });
+        this.elements.translationContext.hidden =
+            this.elements.translationStatus.hidden;
+        this.elements.translationControls.hidden = !translationAvailable
+            || (
+                this.elements.translationView.hidden
+                && this.elements.translationFailureNavigation.hidden
+            );
+        this.elements.restoreCorrections.disabled = !restoreAvailable
+            || loadingView.visible
+            || Boolean(this.documentActionBusy);
+        this.elements.actionToggle.disabled = !documentActionsAvailable
+            || Boolean(this.documentActionBusy);
+        const readerTabIndex = readerControlsAvailable ? '0' : '-1';
+        this.elements.readerFontDecrease.setAttribute(
+            'tabindex',
+            readerTabIndex
+        );
+        this.elements.readerFontIncrease.setAttribute(
+            'tabindex',
+            readerTabIndex
+        );
+        this.elements.readerFontTrigger.setAttribute(
+            'tabindex',
+            readerTabIndex
+        );
+        this.elements.reparse.setAttribute('aria-busy', String(reparsing));
+        this.elements.reparse.classList.toggle('is-reparsing', reparsing);
+        const saving = this.documentActionBusy === 'saveSnapshot';
+        this.elements.saveSnapshot.setAttribute('aria-busy', String(saving));
+        this.elements.saveSnapshot.classList.toggle('is-saving', saving);
+        const exporting = this.documentActionBusy === 'exportMarkdown';
+        this.elements.exportMarkdown.setAttribute(
+            'aria-busy',
+            String(exporting)
+        );
+        this.elements.exportMarkdown.classList.toggle(
+            'is-exporting',
+            exporting
+        );
+        const exportingObsidian = this.documentActionBusy === 'exportObsidian';
+        this.elements.exportObsidian.setAttribute(
+            'aria-busy',
+            String(exportingObsidian)
+        );
+        this.elements.exportObsidian.classList.toggle(
+            'is-exporting',
+            exportingObsidian
+        );
+        const exportingEpub = this.documentActionBusy === 'exportEpub';
+        this.elements.exportEpub.setAttribute(
+            'aria-busy',
+            String(exportingEpub)
+        );
+        this.elements.exportEpub.classList.toggle(
+            'is-exporting',
+            exportingEpub
+        );
+        if (!documentActionsAvailable) {
+            this.documentActionsOpen = false;
+        }
+        this.syncDocumentActionMenuState();
+        this.syncErrorActions(model);
+        this.syncWarningActions(model);
+    }
+
+    syncTranslatedViewLabel(model, translationReady) {
+        const button = this.translatedViewButton();
+        const labelElement = this.elements.translatedViewLabel;
+        if (!button || !labelElement) return;
+        const languageKey = translationReady
+            ? translationLanguageMessageKey(model.translationTargetLanguage)
+            : '';
+        const language = languageKey ? this.t(languageKey) : '';
+        const label = language || this.t('ai.translationView.translated');
+        const description = language
+            ? this.t('ai.translationView.translatedLanguage', { language })
+            : label;
+        labelElement.textContent = label;
+        button.setAttribute('aria-label', description);
+        button.setAttribute('title', description);
+    }
+
+    syncTranslationLanguageOptions(model, translationReady) {
+        const button = this.translatedViewButton();
+        if (!button) return;
+        const completeLanguages = new Set(normalizedCachedTranslationLanguages(
+            model.translationCachedLanguages
+        ));
+        if (hasVisibleCompleteTranslation(model)
+            && isSupportedAITargetLanguage(model.translationTargetLanguage)) {
+            completeLanguages.add(model.translationTargetLanguage);
+        }
+        const partialLanguages = new Set(normalizedCachedTranslationLanguages(
+            model.translationPartialLanguages
+        ));
+        const translating = model.translationStatus === 'loading';
+        const options = AI_TARGET_LANGUAGES.map(language => ({
+            language,
+            label: this.t(translationLanguageMessageKey(language)),
+            status: translating
+                && model.translationRequestedTargetLanguage === language
+                ? 'translating'
+                : completeLanguages.has(language)
+                ? 'complete'
+                : partialLanguages.has(language) ? 'partial' : 'missing',
+            disabled: translating,
+        }));
+        const completeOptions = options.filter(option => (
+            completeLanguages.has(option.language)
+        ));
+        const availableOptions = options.filter(option => (
+            !completeLanguages.has(option.language)
+        ));
+        const groups = [{
+            label: this.t('ai.translationLanguages.complete'),
+            options: completeOptions,
+        }, {
+            label: this.t('ai.translationLanguages.available'),
+            options: availableOptions,
+        }].filter(group => group.options.length);
+        const signature = JSON.stringify({ groups, translating });
+        if (signature !== this.translationLanguageSignature) {
+            const focused = this.mount.activeElement;
+            const optionHadFocus = Boolean(focused)
+                && this.elements.translationLanguageOptions.contains(focused);
+            this.setTranslationLanguagesOpen(false);
+            this.elements.translationLanguageOptions.replaceChildren(
+                ...groups.map(group => (
+                    this.createTranslationLanguageGroup(group)
+                )),
+                translating
+                    ? this.createTranslationCancelOption()
+                    : this.elements.retranslateDocument
+            );
+            this.translationLanguageSignature = signature;
+            if (optionHadFocus) button.focus?.();
+        }
+        const available = translationReady
+            && completeOptions.length > 0
+            && typeof model.onSelectTranslationLanguage === 'function';
+        if (available) {
+            button.setAttribute('aria-haspopup', 'menu');
+            button.setAttribute(
+                'aria-controls',
+                'mktero-translation-language-options'
+            );
+            button.setAttribute(
+                'aria-expanded',
+                String(this.translationLanguagesOpen)
+            );
+        }
+        else {
+            this.setTranslationLanguagesOpen(false);
+            button.removeAttribute('aria-haspopup');
+            button.removeAttribute('aria-controls');
+            button.removeAttribute('aria-expanded');
+        }
+        this.elements.translationLanguageChevron.hidden = !available;
+        for (const option of this.translationLanguageOptionButtons()) {
+            const selected = option.getAttribute('data-translation-language')
+                === model.translationTargetLanguage;
+            option.setAttribute('aria-checked', String(selected));
+            option.classList.toggle('is-selected', selected);
+            option.setAttribute(
+                'tabindex',
+                this.translationLanguagesOpen && selected ? '0' : '-1'
+            );
+        }
+    }
+
+    createTranslationLanguageGroup({ label, options }) {
+        const group = this.createElement('div', {
+            class: 'markdown-translation-language-group',
+            role: 'group',
+            'aria-label': label,
+        });
+        group.appendChild(this.createElement('span', {
+            class: 'markdown-translation-language-group-label',
+            'aria-hidden': 'true',
+        }, label));
+        appendChildren(
+            group,
+            ...options.map(option => this.createTranslationLanguageOption(option))
+        );
+        return group;
+    }
+
+    createTranslationLanguageOption({
+        language,
+        label,
+        status,
+        disabled,
+    }) {
+        const button = this.createElement('button', {
+            class: 'markdown-translation-language-option',
+            type: 'button',
+            role: 'menuitemradio',
+            'aria-checked': 'false',
+            'data-translation-language': language,
+            'data-translation-status': status,
+            tabindex: '-1',
+        });
+        const icon = status === 'complete'
+            ? LUCIDE_ICONS.check
+            : status === 'translating'
+                ? LUCIDE_ICONS.loaderCircle
+            : status === 'partial'
+                ? LUCIDE_ICONS.refreshCw
+                : LUCIDE_ICONS.languages;
+        button.disabled = Boolean(disabled);
+        appendChildren(
+            button,
+            createLucideIcon(
+                this.document,
+                icon,
+                {
+                    className: 'markdown-translation-language-option-check',
+                    size: 14,
+                }
+            ),
+            this.createElement('span', {
+                class: 'markdown-translation-language-option-label',
+            }, label)
+        );
+        return button;
+    }
+
+    createTranslationCancelOption() {
+        const button = this.createElement('button', {
+            id: 'mktero-cancel-translation-language',
+            class: 'markdown-translation-language-option '
+                + 'markdown-translation-language-action '
+                + 'markdown-translation-language-cancel',
+            type: 'button',
+            role: 'menuitem',
+            'data-translation-cancel': '',
+            tabindex: '-1',
+        });
+        appendChildren(
+            button,
+            createLucideIcon(this.document, LUCIDE_ICONS.x, {
+                className: 'markdown-translation-language-option-check',
+                size: 14,
+            }),
+            this.createElement('span', {
+                class: 'markdown-translation-language-option-label',
+            }, this.t('ai.cancelDocumentTranslationCompact'))
+        );
+        return button;
+    }
+
+    syncTranslationStatus(model, {
+        translating,
+        partial,
+        translationReady,
+    }) {
+        const completed = Math.max(
+            0,
+            Number(model.translationCompletedBlocks) || 0
+        );
+        const total = Math.max(
+            completed,
+            Number(model.translationTotalBlocks) || 0
+        );
+        const failed = (model.translationFailedBlocks || []).length;
+        let status = '';
+        if (translating) {
+            const requestedLanguageKey = translationLanguageMessageKey(
+                model.translationRequestedTargetLanguage
+            );
+            const requestedLanguage = requestedLanguageKey
+                ? this.t(requestedLanguageKey)
+                : '';
+            status = requestedLanguage
+                ? this.t(translationReady
+                    ? 'ai.translationGeneratingLanguage'
+                    : 'ai.translationProgressLanguage', {
+                    completed,
+                    total,
+                    progress: Math.max(
+                        0,
+                        Math.min(100, Number(model.translationProgress) || 0)
+                    ),
+                    language: requestedLanguage,
+                })
+                : total
+                    ? this.t('ai.translationProgress', {
+                        completed,
+                        total,
+                        progress: Math.max(
+                            0,
+                            Math.min(
+                                100,
+                                Number(model.translationProgress) || 0
+                            )
+                        ),
+                    })
+                : this.t(
+                    `ai.translationStage.${model.translationStage
+                        || 'preparing'}`
+                );
+        }
+        else if (partial) {
+            status = this.t('ai.translationPartialCompact', { failed });
+        }
+        this.elements.translationStatus.textContent = status;
+        this.elements.translationStatus.hidden = !status;
+        const progress = Math.max(
+            0,
+            Math.min(100, Number(model.translationProgress) || 0)
+        );
+        this.elements.translationProgress.hidden = !translating;
+        this.elements.translationProgressBar.style.width = translating
+            ? `${progress}%`
+            : '0%';
+        if (translating) {
+            this.elements.translationProgress.setAttribute(
+                'aria-valuenow',
+                String(progress)
+            );
+            this.elements.translationProgress.setAttribute('aria-valuemin', '0');
+            this.elements.translationProgress.setAttribute('aria-valuemax', '100');
+            this.elements.translationProgress.removeAttribute('aria-hidden');
+        }
+        else {
+            this.elements.translationProgress.setAttribute('aria-hidden', 'true');
+            this.elements.translationProgress.removeAttribute('aria-valuenow');
+        }
+        this.elements.previousTranslationFailure.disabled = !partial
+            || !translationReady;
+        this.elements.nextTranslationFailure.disabled = !partial
+            || !translationReady;
+        this.syncTranslationFailurePosition();
+    }
+
+    syncTranslationFailurePosition() {
+        const failures = visibleTranslationFailureRanges(this.model);
+        if (!failures.length) {
+            this.activeTranslationFailureID = null;
+            this.elements.translationFailurePosition.textContent = '';
+            this.elements.translationFailurePosition.removeAttribute('aria-label');
+            return;
+        }
+        let index = failures.findIndex(failure => failure.id
+            === this.activeTranslationFailureID);
+        if (index < 0) {
+            index = failures.findLastIndex(failure => (
+                failure.from <= this.activeNavigationOffset
+            ));
+            if (index < 0) index = 0;
+            this.activeTranslationFailureID = failures[index].id;
+        }
+        const current = index + 1;
+        const total = failures.length;
+        this.elements.translationFailurePosition.textContent = `${current}/${total}`;
+        this.elements.translationFailurePosition.setAttribute(
+            'aria-label',
+            this.t('ai.translationFailurePosition', { current, total })
+        );
+    }
+
+    syncErrorActions(model) {
+        const retryLabel = this.t(model.errorAction === 'local-import'
+            ? 'importLLM.reparse'
+            : 'viewer.retryConversion');
+        this.elements.errorRetry.setAttribute('aria-label', retryLabel);
+        this.elements.errorRetry.setAttribute('title', retryLabel);
+        this.elements.errorRetry.querySelector('.message-action-label')
+            .textContent = retryLabel;
+        const errorVisible = model.status === 'error';
+        const retryAvailable = errorVisible
+            && typeof model.onReparse === 'function';
+        const settingsAvailable = errorVisible
+            && model.errorAction === 'open-settings'
+            && typeof model.onOpenSettings === 'function';
+        const reportAvailable = errorVisible
+            && typeof model.onReportProblem === 'function';
+        this.elements.errorRetry.hidden = !retryAvailable;
+        this.elements.errorSettings.hidden = !settingsAvailable;
+        this.elements.errorReport.hidden = !reportAvailable;
+        this.elements.errorReport.disabled = !reportAvailable;
+        this.elements.errorRetry.disabled = !retryAvailable
+            || Boolean(this.documentActionBusy);
+        this.elements.errorSettings.disabled = !settingsAvailable
+            || Boolean(this.documentActionBusy);
+    }
+
+    syncWarningActions(model) {
+        const settingsAvailable = model.status === 'ready'
+            && model.warningAction === 'open-settings'
+            && typeof model.onOpenSettings === 'function';
+        this.elements.warningSettings.hidden = !settingsAvailable;
+        this.elements.warningSettings.disabled = !settingsAvailable
+            || Boolean(this.documentActionBusy);
+    }
+
+    dismissWarningToast() {
+        this.clearWarningToast();
+        if (this.model) {
+            this.model.translationError = '';
+            if (Array.isArray(this.model.warnings) && this.model.warnings.length) {
+                this.model.warnings = [];
+            }
+        }
+    }
+
+    syncWarningToast(warnings, { persistent = false } = {}) {
+        const message = Array.isArray(warnings)
+            ? warnings.filter(Boolean).join(' ')
+            : '';
+        if (!message) {
+            this.clearWarningToast();
+            return;
+        }
+        const signature = `${persistent ? 'persistent' : 'transient'}:${message}`;
+        if (signature === this.warningToastSignature) return;
+
+        this.clearWarningToast();
+        this.warningToastSignature = signature;
+        this.elements.warningMessage.textContent = message;
+        this.elements.warning.hidden = false;
+        if (persistent) return;
+        if (typeof this.ownerWindow.setTimeout !== 'function') return;
+        this.warningToastTimer = this.ownerWindow.setTimeout(() => {
+            if (this.warningToastSignature !== signature) return;
+            this.warningToastTimer = null;
+            this.elements.warning.hidden = true;
+        }, WARNING_TOAST_TIMEOUT_MS);
+    }
+
+    syncReparseAction(model, loadingView) {
+        this.syncDocumentActions(model, loadingView);
+    }
+
+    syncCorrectionBanner(model, loadingView) {
+        const visible = !loadingView.visible
+            && model.status === 'ready'
+            && model.renderMode !== 'html'
+            && model.correctionMode;
+        this.elements.correctionBanner.hidden = !visible;
+        this.elements.editorSection.setAttribute(
+            'aria-label',
+            this.t(model.correctionMode ? 'revision.start' : 'viewer.readOnly')
+        );
+        if (!visible) {
+            this.elements.correctionBannerMessage.textContent = '';
+            return;
+        }
+        this.elements.correctionBannerMessage.textContent = this.t(
+            'revision.bannerActive',
+            { count: model.correctionCount || 0 }
+        );
+    }
+
+    // The overflow menu and the Save and export menu are one popover slot:
+    // opening or closing either one closes the other, so every existing
+    // caller that closes the document actions also closes the export menu.
+    setDocumentActionsOpen(open) {
+        this.documentActionsOpen = Boolean(open);
+        this.exportActionsOpen = false;
+        this.syncDocumentActionMenuState();
+        if (this.documentActionsOpen) {
+            this.setTypographyOpen(false);
+            this.setGitHubReposOpen(false);
+        }
+    }
+
+    setExportActionsOpen(open) {
+        const toggle = this.elements.exportToggle;
+        this.exportActionsOpen = Boolean(open)
+            && !toggle.hidden
+            && !toggle.disabled;
+        if (this.exportActionsOpen) {
+            this.documentActionsOpen = false;
+            this.setReaderFontOptionsOpen(false);
+            this.setTranslationLanguagesOpen(false);
+            this.setTypographyOpen(false);
+            this.setGitHubReposOpen(false);
+        }
+        this.syncDocumentActionMenuState();
+    }
+
+    // At or below this reading-pane width the Save and export button folds
+    // into the document actions menu (see MARKDOWN_TOOLBAR_EXPORT_FOLD_WIDTH).
+    syncExportPlacement(width) {
+        if (this.destroyed || !Number.isFinite(width) || width <= 0) return;
+        const compact = width <= MARKDOWN_TOOLBAR_EXPORT_FOLD_WIDTH;
+        if (compact === this.exportActionsCompact) return;
+        this.exportActionsCompact = compact;
+        const focused = this.mount.activeElement;
+        const target = compact
+            ? this.elements.outputActionGroup
+            : this.elements.exportMenu;
+        const outputActions = [
+            this.elements.saveSnapshot,
+            this.elements.exportMarkdown,
+            this.elements.exportObsidian,
+            this.elements.exportEpub,
+            this.elements.openObsidian,
+        ];
+        appendChildren(target, ...outputActions);
+        // The open menu no longer holds what it showed; close both.
+        this.documentActionsOpen = false;
+        this.exportActionsOpen = false;
+        if (this.model) {
+            this.syncDocumentActions(
+                this.model,
+                createLoadingPresentation(this.model, this.t)
+            );
+        }
+        if (outputActions.includes(focused)) {
+            (compact
+                ? this.elements.actionToggle
+                : this.elements.exportToggle).focus?.();
+        }
+    }
+
+    syncGitHubRepositories(model, citationGraphAvailable) {
+        const repositories = model.status === 'ready'
+            ? findGitHubRepositories(model.markdown)
+            : [];
+        this.githubRepositories = repositories;
+        const available = repositories.length > 0;
+        const multiple = repositories.length > 1;
+        this.elements.githubRepos.hidden = !available;
+        this.elements.githubReposButton.hidden = !available;
+        this.elements.githubReposButton.setAttribute(
+            'aria-haspopup',
+            multiple ? 'true' : 'false'
+        );
+        if (!available || !multiple) this.setGitHubReposOpen(false);
+        if (this.githubReposOpen) this.renderGitHubReposMenu();
+    }
+
+    openGitHubRepositories() {
+        if (this.githubRepositories.length === 1) {
+            this.setGitHubReposOpen(false);
+            const href = safeMarkdownLinkURL(this.githubRepositories[0].href);
+            if (href) this.openLink(href);
+            return;
+        }
+        this.setDocumentActionsOpen(false);
+        this.setGitHubReposOpen(!this.githubReposOpen);
+    }
+
+    setGitHubReposOpen(open) {
+        const available = !this.elements.githubReposButton.hidden
+            && this.githubRepositories.length > 1;
+        this.githubReposOpen = Boolean(open) && available;
+        this.elements.githubReposButton.setAttribute(
+            'aria-expanded',
+            String(this.githubReposOpen)
+        );
+        this.elements.githubReposMenu.hidden = !this.githubReposOpen;
+        if (this.githubReposOpen) {
+            this.setReaderFontOptionsOpen(false);
+            this.setTranslationLanguagesOpen(false);
+            this.setTypographyOpen(false);
+            this.renderGitHubReposMenu();
+        }
+    }
+
+    renderGitHubReposMenu() {
+        const menu = this.elements.githubReposMenu;
+        while (menu.firstChild) menu.removeChild(menu.firstChild);
+        for (const repository of this.githubRepositories) {
+            const item = this.createElement('button', {
+                class: 'markdown-github-repos-item',
+                type: 'button',
+                role: 'menuitem',
+                'data-github-href': repository.href,
+                'aria-label': this.t('link.githubRepository', {
+                    label: repository.label,
+                }),
+            }, repository.label);
+            menu.appendChild(item);
+        }
+    }
+
+    syncDocumentActionMenuState() {
+        if (this.elements.actionToggle.hidden) this.documentActionsOpen = false;
+        if (this.elements.exportToggle.hidden
+            || this.elements.exportToggle.disabled) {
+            this.exportActionsOpen = false;
+        }
+        const documentVisible = this.documentActionsOpen;
+        const exportVisible = this.exportActionsOpen;
+        if (!documentVisible) this.setReaderFontOptionsOpen(false);
+        this.elements.actionToggle.setAttribute(
+            'aria-expanded',
+            String(documentVisible)
+        );
+        this.elements.actionMenu.setAttribute(
+            'aria-hidden',
+            String(!documentVisible)
+        );
+        this.elements.exportToggle.setAttribute(
+            'aria-expanded',
+            String(exportVisible)
+        );
+        this.elements.exportMenu.setAttribute(
+            'aria-hidden',
+            String(!exportVisible)
+        );
+        // An action is reachable by Tab only while the menu holding it is
+        // open; the output actions can sit in either menu.
+        for (const action of [
+            this.elements.reparse,
+            this.elements.saveSnapshot,
+            this.elements.exportMarkdown,
+            this.elements.exportObsidian,
+            this.elements.reportProblem,
+            this.elements.correctionToggle,
+            this.elements.restoreCorrections,
+        ]) {
+            const open = this.elements.exportMenu.contains(action)
+                ? exportVisible
+                : documentVisible;
+            action.setAttribute('tabindex', open ? '0' : '-1');
+        }
+        this.elements.editorActions.classList.toggle('is-open', documentVisible);
+        this.elements.exportActions.classList.toggle('is-open', exportVisible);
+    }
+
+    syncSidePanelControlLabels(name) {
+        const panel = this.sidePanels[name];
+        const { resizer, toggle } = this.sidePanelElements(name);
+        const resizeLabel = this.t(panel.visible
+            ? panel.resizeLabelKey
+            : panel.expandLabelKey);
+        resizer.setAttribute('aria-label', resizeLabel);
+        resizer.setAttribute('title', resizeLabel);
+        const toggleLabel = this.t(panel.visible
+            ? panel.collapseLabelKey
+            : panel.expandLabelKey);
+        toggle.setAttribute('aria-label', toggleLabel);
+        toggle.setAttribute('title', toggleLabel);
+    }
+
+    startSidePanelResize(name, event) {
+        const panel = this.sidePanels[name];
+        if (event.button !== 0
+            || !panel.visible
+            || this.elements.workspace.hidden) {
+            return;
+        }
+        panel.resize = {
+            pointerStartX: event.clientX,
+            pointerStartY: Number.isFinite(event.clientY)
+                ? event.clientY
+                : null,
+            widthAtStart: panel.width,
+            active: false,
+        };
+    }
+
+    resizeSidePanel(name, event) {
+        const panel = this.sidePanels[name];
+        if (!panel.resize || !Number.isFinite(event.clientX)) return;
+        if (Number.isFinite(event.buttons) && event.buttons !== 1) {
+            this.cancelSidePanelResize(name);
+            return;
+        }
+        if (panel.resize.pointerStartY !== null
+            && !Number.isFinite(event.clientY)) {
+            this.cancelSidePanelResize(name);
+            return;
+        }
+        const deltaX = event.clientX - panel.resize.pointerStartX;
+        const deltaY = panel.resize.pointerStartY === null
+            || !Number.isFinite(event.clientY)
+            ? 0
+            : event.clientY - panel.resize.pointerStartY;
+        const horizontalDistance = Math.abs(deltaX);
+        const verticalDistance = Math.abs(deltaY);
+        if (!panel.resize.active) {
+            // The first move after a press is a pixel or two of jitter in any
+            // direction. Wait for a deliberate move before judging it.
+            if (Math.max(horizontalDistance, verticalDistance)
+                < SIDE_PANEL_RESIZE_ACTIVATION_DISTANCE) {
+                return;
+            }
+            if (panel.resize.pointerStartY !== null
+                && horizontalDistance <= verticalDistance) {
+                this.finishSidePanelResize(name);
+                return;
+            }
+            panel.resize.active = true;
+            event.preventDefault();
+            this.elements.workspace.classList.add(panel.resizeClass);
+        }
+        else if (panel.resize.pointerStartY !== null
+            && verticalDistance > SIDE_PANEL_RESIZE_VERTICAL_CANCEL_DISTANCE
+            && verticalDistance
+                > horizontalDistance * SIDE_PANEL_RESIZE_VERTICAL_CANCEL_RATIO) {
+            this.setSidePanelWidth(name, panel.resize.widthAtStart);
+            this.finishSidePanelResize(name);
+            return;
+        }
+        this.setSidePanelWidth(
+            name,
+            panel.resize.widthAtStart
+                + panel.resizeDirection
+                * (event.clientX - panel.resize.pointerStartX)
+        );
+    }
+
+    finishSidePanelResize(name) {
+        const panel = this.sidePanels[name];
+        if (!panel.resize) return;
+        const resized = panel.resize.active
+            && panel.width !== panel.resize.widthAtStart;
+        panel.resize = null;
+        this.elements.workspace.classList.remove(panel.resizeClass);
+        if (resized) this.reportPanelLayout({ [name]: { width: panel.width } });
+    }
+
+    cancelSidePanelResize(name, { keepActive = false } = {}) {
+        const panel = this.sidePanels[name];
+        if (keepActive && panel.resize?.active) return;
+        if (panel.resize?.active) {
+            this.setSidePanelWidth(name, panel.resize.widthAtStart);
+        }
+        this.finishSidePanelResize(name);
+    }
+
+    setSidePanelWidth(name, width) {
+        const panel = this.sidePanels[name];
+        const { element, resizer } = this.sidePanelElements(name);
+        const nextWidth = Math.min(
+            panel.maxWidth,
+            Math.max(panel.minWidth, Math.round(width))
+        );
+        panel.width = nextWidth;
+        element.style.setProperty(
+            panel.widthProperty,
+            `${nextWidth}px`
+        );
+        resizer.setAttribute('aria-valuenow', String(nextWidth));
+    }
+
+    // `source` is 'user' for a reader action, 'responsive' for a collapse the
+    // window width caused, and 'restore' for the saved layout a tab opens
+    // with. Only a reader action is remembered for the next tab.
+    setSidePanelVisibility(name, visible, { source = 'user' } = {}) {
+        const panel = this.sidePanels[name];
+        this.finishSidePanelResize(name);
+        if (source === 'user') {
+            const responsive = this.responsivePanels[name];
+            responsive.autoCollapsed = false;
+            const breakpoint = RESPONSIVE_SIDE_PANEL_BREAKPOINTS[name];
+            const containerWidth = this.responsiveSidePanelWidth();
+            responsive.userOverride = Number.isFinite(breakpoint)
+                && containerWidth <= breakpoint;
+        }
+        panel.visible = visible;
+        this.renderSidePanelVisibility(name);
+        if (source === 'user') {
+            this.reportPanelLayout({ [name]: { visible: Boolean(visible) } });
+        }
+    }
+
+    renderSidePanelVisibility(name) {
+        const panel = this.sidePanels[name];
+        const { element, resizer, toggle } = this.sidePanelElements(name);
+        const visible = panel.visible;
+        const available = name !== 'notes'
+            || this.notesColumnAvailable
+            || Boolean(this.sideReaderActive);
+        element.hidden = !visible || !available;
+        const edge = this.elements[`${name}Edge`];
+        if (edge) edge.hidden = !available;
+        resizer.classList.toggle(
+            panel.collapsedClass,
+            !visible
+        );
+        toggle.replaceChildren(this.createSidePanelIcon(
+            visible ? panel.collapseIcon : panel.expandIcon
+        ));
+        toggle.setAttribute('aria-expanded', String(visible));
+        this.syncSidePanelControlLabels(name);
+    }
+
+    reportPanelLayout(changes) {
+        if (!this.onPanelLayoutChange || this.destroyed) return;
+        try {
+            this.onPanelLayoutChange(changes);
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+    }
+
+    syncResponsiveSidePanels(measuredWidth = null) {
+        const containerWidth = this.responsiveSidePanelWidth(measuredWidth);
+        if (!Number.isFinite(containerWidth)) return;
+
+        for (const name of Object.keys(RESPONSIVE_SIDE_PANEL_BREAKPOINTS)) {
+            const panel = this.sidePanels[name];
+            const responsive = this.responsivePanels[name];
+            const shouldCollapse = containerWidth
+                <= RESPONSIVE_SIDE_PANEL_BREAKPOINTS[name];
+            if (!shouldCollapse) {
+                const restorePanel = responsive.autoCollapsed
+                    && !panel.visible;
+                responsive.autoCollapsed = false;
+                responsive.userOverride = false;
+                if (restorePanel) {
+                    this.setSidePanelVisibility(name, true, {
+                        source: 'responsive',
+                    });
+                }
+                continue;
+            }
+            if (responsive.userOverride || responsive.autoCollapsed) continue;
+            if (!panel.visible) continue;
+            responsive.autoCollapsed = true;
+            this.setSidePanelVisibility(name, false, {
+                source: 'responsive',
+            });
+        }
+    }
+
+    responsiveSidePanelWidth(measuredWidth = null) {
+        const candidates = [
+            measuredWidth,
+            this.host.getBoundingClientRect?.()?.width,
+            this.host.clientWidth,
+            this.elements.workspace.getBoundingClientRect?.()?.width,
+            this.elements.workspace.clientWidth,
+            this.ownerWindow.innerWidth,
+        ];
+        return candidates
+            .map(value => Number(value))
+            .find(value => Number.isFinite(value) && value > 0);
+    }
+
+    handleSidePanelResizeKey(name, event) {
+        const panel = this.sidePanels[name];
+        if (['Enter', ' '].includes(event.key)) {
+            event.preventDefault();
+            this.setSidePanelVisibility(name, !panel.visible, {
+                source: 'user',
+            });
+            return;
+        }
+        if (!panel.visible) return;
+        const widths = {
+            ArrowLeft: panel.width
+                - panel.resizeDirection * SIDE_PANEL_KEYBOARD_STEP,
+            ArrowRight: panel.width
+                + panel.resizeDirection * SIDE_PANEL_KEYBOARD_STEP,
+            Home: panel.minWidth,
+            End: panel.maxWidth,
+        };
+        if (!(event.key in widths)) return;
+        event.preventDefault();
+        this.setSidePanelWidth(name, widths[event.key]);
+        this.reportPanelLayout({ [name]: { width: panel.width } });
+    }
+
+    sidePanelElements(name) {
+        const panel = this.sidePanels[name];
+        return {
+            element: this.elements[panel.elementKey],
+            resizer: this.elements[panel.resizerKey],
+            toggle: this.elements[panel.toggleKey],
+        };
+    }
+
+    createSidePanelIcon(icon) {
+        return createLucideIcon(this.document, icon, {
+            className: 'markdown-side-panel-toggle-icon',
+            size: 18,
+        });
+    }
+
+    syncOutline(
+        markdown,
+        sourceRanges = null,
+        chromeRanges = NO_OUTLINE_RANGES,
+        pdfOutline = NO_OUTLINE_RANGES,
+        figureViews = null,
+        itemTitle = '',
+        headingLevels = 'inferred'
+    ) {
+        const nextMarkdown = String(markdown || '');
+        const nextHeadingLevels = headingLevels === 'structural' ? 'structural' : 'inferred';
+        const nextChromeRanges = Array.isArray(chromeRanges)
+            ? chromeRanges
+            : NO_OUTLINE_RANGES;
+        const nextPdfOutline = Array.isArray(pdfOutline)
+            ? pdfOutline
+            : NO_OUTLINE_RANGES;
+        const nextItemTitle = String(itemTitle || '');
+        // The outline is derived purely from these inputs. A republished
+        // document that moves none of them must not rebuild the list, which
+        // costs a full heading extraction plus one list item per heading.
+        const unchanged = this.outlineListRendered
+            && this.outlineMarkdown === nextMarkdown
+            && this.outlineSourceRanges === sourceRanges
+            && this.outlineChromeRanges === nextChromeRanges
+            && this.outlinePdfOutline === nextPdfOutline
+            && this.outlineFigureViews === figureViews
+            && this.outlineItemTitle === nextItemTitle
+            && this.outlineHeadingLevels === nextHeadingLevels;
+        this.outlineMarkdown = nextMarkdown;
+        this.outlineHeadingLevels = nextHeadingLevels;
+        this.outlineSourceRanges = sourceRanges;
+        this.outlineChromeRanges = nextChromeRanges;
+        this.outlinePdfOutline = nextPdfOutline;
+        this.outlineFigureViews = figureViews;
+        this.outlineItemTitle = nextItemTitle;
+        if (!unchanged) this.landmarkItems = null;
+        if (unchanged) return;
+        this.renderOutlineList();
+    }
+
+    setOutlineSegment(segment) {
+        if (!OUTLINE_SEGMENTS.includes(segment)) return;
+        if (this.outlineSegment === segment) return;
+        this.outlineSegment = segment;
+        this.syncOutlineSegmentButtons();
+        if (segment !== OUTLINE_SEGMENT_ANNOTATIONS) this.renderOutlineList();
+        this.reportPanelLayout({ outlineSegment: segment });
+    }
+
+    syncOutlineSegmentButtons() {
+        const selectedID = `mktero-outline-segment-${this.outlineSegment}`;
+        for (const button of this.elements.outlineSegmentButtons) {
+            const selected = button.getAttribute('data-outline-segment')
+                === this.outlineSegment;
+            button.setAttribute('aria-selected', selected ? 'true' : 'false');
+        }
+        const annotations = this.outlineSegment === OUTLINE_SEGMENT_ANNOTATIONS;
+        this.elements.outlineList.hidden = annotations;
+        this.elements.annotationsPanel.hidden = !annotations;
+        if (!annotations) {
+            this.elements.outlineList.setAttribute('aria-labelledby', selectedID);
+        }
+    }
+
+    renderOutlineList() {
+        this.outlineListRendered = true;
+        const list = this.elements.outlineList;
+        list.replaceChildren();
+        const items = this.outlineSegment === OUTLINE_SEGMENT_FIGURES
+            ? this.outlineAssetItems()
+            : this.outlineHeadingItems();
+        if (!items.length) {
+            list.appendChild(this.createElement(
+                'li',
+                { class: 'markdown-outline-empty' },
+                this.outlineEmptyMessage()
+            ));
+            this.syncActiveNavigation(this.activeNavigationOffset);
+            return;
+        }
+        for (const item of items) {
+            const button = this.createOutlineItemButton(item);
+            const listItem = this.createElement('li', {
+                class: 'markdown-outline-item',
+            });
+            listItem.appendChild(button);
+            list.appendChild(listItem);
+        }
+        this.syncActiveNavigation(this.activeNavigationOffset);
+    }
+
+    outlineEmptyMessage() {
+        return this.outlineSegment === OUTLINE_SEGMENT_FIGURES
+            ? this.t('viewer.outlineFiguresEmpty')
+            : this.t('viewer.outlineEmpty');
+    }
+
+    outlineHeadingItems() {
+        return computeAlignedMarkdownOutline(
+            this.analysisCache,
+            this.outlineMarkdown,
+            {
+                chromeRanges: this.outlineChromeRanges,
+                pdfOutline: this.outlinePdfOutline,
+                itemTitle: this.outlineItemTitle,
+                headingLevels: this.outlineHeadingLevels,
+            }
+        ).map(heading => ({
+            text: heading.text,
+            offset: mapSourceOffsetToComparison(
+                heading.offset,
+                this.outlineSourceRanges
+            ),
+            level: heading.level,
+        }));
+    }
+
+    outlineAssetItems() {
+        return computeMarkdownAssetOutline(
+            this.analysisCache,
+            this.outlineMarkdown,
+            {
+                chromeRanges: this.outlineChromeRanges,
+                figureViews: this.outlineFigureViews,
+            }
+        ).map(asset => ({
+            text: asset.text,
+            offset: mapSourceOffsetToComparison(
+                asset.offset,
+                this.outlineSourceRanges
+            ),
+            type: asset.type,
+            sourceId: asset.sourceId,
+            imageSource: asset.imageSource || '',
+            tablePreviewSource: asset.tablePreviewSource || '',
+        }));
+    }
+
+    createOutlineItemButton(item) {
+        const button = this.createElement(
+            'button',
+            this.outlineItemAttributes(item)
+        );
+        if (!item.type) {
+            appendInlineMathText(button, item.text);
+            button.setAttribute('title', renderedPlainText(button));
+            return button;
+        }
+        const tableThumb = this.createOutlineTableThumb(item);
+        if (tableThumb) button.appendChild(tableThumb);
+        const thumbURL = this.outlineThumbURL(item);
+        if (thumbURL) {
+            button.appendChild(this.createElement('img', {
+                class: 'markdown-outline-thumb',
+                src: thumbURL,
+                alt: '',
+                draggable: 'false',
+            }));
+        }
+        const caption = this.createElement('span', { class: 'markdown-outline-caption' });
+        appendInlineMathText(caption, item.text);
+        button.appendChild(caption);
+        button.setAttribute('title', renderedPlainText(caption));
+        return button;
+    }
+
+    createOutlineTableThumb(item) {
+        if (item.type !== 'table' || !item.tablePreviewSource) return null;
+        const thumb = this.createElement('div', {
+            class: 'markdown-outline-thumb markdown-outline-table-thumb',
+        });
+        appendRenderedMarkdown(
+            thumb,
+            item.tablePreviewSource,
+            source => this.resolveImageURL(source),
+            false,
+            this.t
+        );
+        return thumb;
+    }
+
+    outlineThumbURL(item) {
+        if (item.type !== 'figure' || !item.imageSource) return null;
+        return this.resolveImageURL(item.imageSource);
+    }
+
+    outlineItemAttributes(item) {
+        const attributes = {
+            class: 'markdown-outline-link',
+            type: 'button',
+            'data-offset': String(item.offset),
+            title: item.text,
+        };
+        if (item.level) {
+            attributes['data-level'] = String(item.level);
+            attributes.style = `--outline-indent: ${(item.level - 1) * 12}px;`;
+        }
+        if (item.type) {
+            attributes['data-asset-type'] = item.type;
+        }
+        return attributes;
+    }
+
+    onNoteSearchInput() {
+        const query = this.elements.notesSearchInput.value;
+        if (query === this.noteListFilter.query) return;
+        this.noteListFilter = { ...this.noteListFilter, query };
+        this.syncNotesFromModel();
+    }
+
+    toggleNoteColor(color) {
+        const value = String(color || '').toLowerCase();
+        const selected = new Set(this.noteListFilter.colors);
+        if (selected.has(value)) selected.delete(value);
+        else selected.add(value);
+        this.noteListFilter = {
+            ...this.noteListFilter,
+            colors: [...selected],
+        };
+        this.syncNotesFromModel();
+    }
+
+    syncNotesFromModel() {
+        this.syncNotes(
+            this.displayedAnnotationOverlay,
+            this.displayedMarkdownLength
+        );
+    }
+
+    syncNoteListLabels() {
+        this.elements.annotationsPanel.setAttribute(
+            'aria-label',
+            this.t('viewer.annotations')
+        );
+        const fromAnnotations = this.t('notes.fromAnnotations');
+        this.elements.annotationsNoteButton.setAttribute(
+            'aria-label',
+            fromAnnotations
+        );
+        this.elements.annotationsNoteButton.setAttribute('title', fromAnnotations);
+        this.elements.notesSearchInput.setAttribute(
+            'aria-label',
+            this.t('viewer.notesSearch')
+        );
+        this.elements.notesSearchInput.placeholder = this.t(
+            'viewer.notesSearchPlaceholder'
+        );
+        const empty = this.elements.notesList.querySelector(
+            '.markdown-notes-empty'
+        );
+        if (empty) {
+            empty.textContent = this.t(
+                empty.getAttribute('data-notes-empty') === 'filtered'
+                    ? 'viewer.notesNoMatches'
+                    : 'viewer.notesEmpty'
+            );
+        }
+    }
+
+    syncNotes(annotationOverlay, markdownLength) {
+        this.displayedAnnotationOverlay = annotationOverlay;
+        this.displayedMarkdownLength = markdownLength;
+        const itemID = this.model?.itemID;
+        if (itemID !== this.noteListItemID) {
+            this.noteListItemID = itemID;
+            this.noteListFilter = createEmptyNoteListFilter();
+            this.noteSearchComposing = false;
+        }
+        const ordered = orderedAnnotationEntries(annotationOverlay);
+        this.noteNavigationOffsets = ordered.flatMap(({ annotation, matched }) => {
+            if (!matched) return [];
+            const offset = firstAnnotationOffset(annotation, markdownLength);
+            return offset === null ? [] : [offset];
+        });
+        this.landmarkItems = null;
+        const filtered = filterNoteList(ordered, this.noteListFilter);
+        this.noteListFilter = reconcileNoteListFilter(
+            this.noteListFilter,
+            filtered
+        );
+        const view = filterNoteList(ordered, this.noteListFilter);
+        this.renderNoteListChrome(view);
+        const list = this.elements.notesList;
+        list.replaceChildren();
+        // The overlay's ranges are in the displayed document's coordinates:
+        // the bilingual view maps them into the comparison Markdown.
+        const markdown = this.renderedMarkdown || '';
+        if (!view.totalCount) {
+            list.appendChild(this.createNotesEmpty('none'));
+        }
+        else if (!view.entries.length) {
+            list.appendChild(this.createNotesEmpty('filtered'));
+        }
+        else {
+            for (const { annotation, matched } of view.entries) {
+                list.appendChild(this.createNoteItem(
+                    annotation,
+                    matched,
+                    markdownLength,
+                    markdown
+                ));
+            }
+        }
+        this.syncActiveNavigation(this.activeNavigationOffset);
+    }
+
+    createNotesEmpty(reason) {
+        return this.createElement(
+            'li',
+            {
+                class: 'markdown-notes-empty',
+                'data-notes-empty': reason,
+            },
+            this.t(reason === 'filtered'
+                ? 'viewer.notesNoMatches'
+                : 'viewer.notesEmpty')
+        );
+    }
+
+    renderNoteListChrome(view) {
+        const showSearch = view.showSearch;
+        this.elements.notesCount.hidden = view.totalCount === 0;
+        this.elements.notesCount.textContent = view.totalCount === 0
+            ? ''
+            : this.t(
+                view.filterActive
+                    ? 'viewer.notesCountFiltered'
+                    : 'viewer.notesCount',
+                {
+                    count: view.totalCount,
+                    shown: view.shownCount,
+                    total: view.totalCount,
+                }
+            );
+        this.elements.notesSearch.hidden = !showSearch;
+        this.elements.annotationsToolbar.hidden = view.totalCount === 0
+            && !this.zoteroNotesPanel?.canCreateFromAnnotations;
+        const input = this.elements.notesSearchInput;
+        const query = this.noteListFilter.query;
+        if (!this.noteSearchComposing
+            && input.value !== query
+            && (query === '' || this.document.activeElement !== input)) {
+            input.value = query;
+        }
+        this.elements.notesFilters.hidden = !view.showColorFilter;
+        this.elements.notesFilters.replaceChildren();
+        if (!view.showColorFilter) return;
+        this.elements.notesFilters.appendChild(
+            this.createNoteColorFilters(view.colors)
+        );
+    }
+
+    createNoteColorFilters(colors) {
+        const group = this.createElement('div', {
+            class: 'markdown-notes-color-filters',
+            role: 'group',
+            'aria-label': this.t('viewer.notesFilterColors'),
+        });
+        for (const color of colors) {
+            const label = this.t('viewer.notesColorFilter', {
+                color: color.name
+                    ? this.t(`annotation.color.${color.name}`)
+                    : color.value,
+                count: color.count,
+            });
+            const button = this.createElement('button', {
+                class: 'markdown-notes-color-filter',
+                type: 'button',
+                'data-note-color': color.value,
+                'aria-pressed': color.selected ? 'true' : 'false',
+                'aria-label': label,
+                title: label,
+                style: `--mktero-annotation-color: ${color.value};`,
+            });
+            if (color.count === 0 && !color.selected) button.disabled = true;
+            group.appendChild(button);
+        }
+        return group;
+    }
+
+    syncActiveNavigation(offset = 0) {
+        const requestedOffset = Number(offset);
+        this.activeNavigationOffset = Number.isFinite(requestedOffset)
+            ? Math.max(0, Math.trunc(requestedOffset))
+            : 0;
+        if (this.elements?.translationFailurePosition) {
+            this.activeTranslationFailureID = null;
+            this.syncTranslationFailurePosition();
+        }
+        const activeOutline = findActiveNavigationItem(
+            [...this.elements.outlineList.querySelectorAll(
+                '.markdown-outline-link[data-offset]'
+            )],
+            this.activeNavigationOffset
+        );
+        for (const link of this.elements.outlineList.querySelectorAll(
+            '.markdown-outline-link'
+        )) {
+            const active = link === activeOutline;
+            link.classList.toggle('is-active', active);
+            if (active) link.setAttribute('aria-current', 'location');
+            else link.removeAttribute('aria-current');
+        }
+
+        const activeOffset = findActiveNoteOffset(
+            this.noteNavigationOffsets,
+            this.activeNavigationOffset
+        );
+        let activeNote = null;
+        const noteLinks = [...this.elements.notesList.querySelectorAll(
+            '.markdown-note-link'
+        )];
+        for (const link of noteLinks) {
+            const itemOffset = Number(link.getAttribute('data-offset'));
+            if (activeOffset !== null && itemOffset === activeOffset) {
+                activeNote = link;
+            }
+        }
+        for (const link of noteLinks) {
+            const active = link === activeNote;
+            link.classList.toggle('is-active', active);
+            if (active) link.setAttribute('aria-current', 'location');
+            else link.removeAttribute('aria-current');
+        }
+        this.scheduleSourcePeek();
+    }
+
+    scheduleSourcePeek() {
+        if (this.destroyed) return;
+        if (!this.readerSourcePeek
+            || typeof this.model.onRenderSourcePeek !== 'function') {
+            this.hideSourcePeek();
+            return;
+        }
+        if (this.sourcePeekDelay <= 0) {
+            if (this.sourcePeekMicrotask) return;
+            this.sourcePeekMicrotask = true;
+            Promise.resolve().then(() => {
+                this.sourcePeekMicrotask = false;
+                if (!this.destroyed) void this.syncSourcePeek();
+            });
+            return;
+        }
+        if (this.sourcePeekTimer != null) {
+            this.ownerWindow.clearTimeout?.(this.sourcePeekTimer);
+        }
+        this.sourcePeekTimer = this.ownerWindow.setTimeout(() => {
+            this.sourcePeekTimer = null;
+            if (!this.destroyed) void this.syncSourcePeek();
+        }, this.sourcePeekDelay);
+    }
+
+    async syncSourcePeek() {
+        if (this.destroyed) return;
+        const peek = this.model.status === 'ready'
+            && this.model.renderMode !== 'html'
+            && typeof this.model.onRenderSourcePeek === 'function'
+            ? selectSourcePeek(
+                this.renderedSourceMap,
+                this.activeNavigationOffset,
+                (this.renderedMarkdown || '').length
+            )
+            : null;
+        if (!peek) {
+            this.hideSourcePeek();
+            return;
+        }
+        this.sourcePeekLocation = {
+            pageIndex: peek.pageIndex,
+            bbox: [...peek.bbox],
+        };
+        const key = sourcePeekKey(peek);
+        if (key && key === this.sourcePeekKey
+            && this.elements.sourcePeekImage.getAttribute('src')) {
+            return;
+        }
+        const generation = ++this.sourcePeekGeneration;
+        let result;
+        try {
+            result = await this.model.onRenderSourcePeek(peek, {
+                createCanvas: (width, height) => (
+                    this.createSourcePeekCanvas(width, height)
+                ),
+                ownerDocument: this.document,
+            });
+        }
+        catch (error) {
+            // The source peek is an optional preview; a failed render (for
+            // example a host without a 2D canvas) must not surface as an error.
+            this.zotero?.debug?.(
+                `Mktero: source peek render failed (${error?.message || error})`
+            );
+            if (generation === this.sourcePeekGeneration
+                && !this.elements.sourcePeekImage.getAttribute('src')) {
+                this.hideSourcePeek();
+            }
+            return;
+        }
+        if (this.destroyed || generation !== this.sourcePeekGeneration) return;
+        if (typeof result?.dataURL !== 'string'
+            || !result.dataURL.startsWith('data:image/')) {
+            if (!this.elements.sourcePeekImage.getAttribute('src')) {
+                this.hideSourcePeek();
+            }
+            return;
+        }
+        this.sourcePeekKey = key;
+        this.elements.sourcePeekImage.setAttribute('src', result.dataURL);
+        this.elements.sourcePeekCaption.textContent = this.t(
+            'viewer.sourcePeekPage',
+            { page: peek.pageIndex + 1 }
+        );
+        this.elements.sourcePeek.hidden = false;
+        this.syncSourcePeekLayout();
+    }
+
+    hideSourcePeek() {
+        this.sourcePeekKey = '';
+        this.sourcePeekLocation = null;
+        if (!this.elements?.sourcePeek) return;
+        this.elements.sourcePeek.hidden = true;
+        this.elements.sourcePeekImage.removeAttribute('src');
+        this.elements.sourcePeekCaption.textContent = '';
+        this.syncSourcePeekLayout();
+    }
+
+    syncSourcePeekLayout() {
+        this.elements.readingLayout?.classList.toggle(
+            'has-source-peek',
+            Boolean(this.elements.sourcePeek)
+                && !this.elements.sourcePeek.hidden
+        );
+    }
+
+    createSourcePeekCanvas(width, height) {
+        const canvas = this.document.createElementNS(XHTML_NAMESPACE, 'canvas');
+        canvas.width = Math.max(1, Math.ceil(Number(width) || 1));
+        canvas.height = Math.max(1, Math.ceil(Number(height) || 1));
+        canvas.hidden = true;
+        this.ensureSourcePeekCanvasHost().appendChild(canvas);
+        return canvas;
+    }
+
+    ensureSourcePeekCanvasHost() {
+        if (this.elements.sourcePeekCanvasHost?.isConnected) {
+            return this.elements.sourcePeekCanvasHost;
+        }
+        const host = this.createElement('div', {
+            class: 'markdown-source-peek-canvas-host',
+            hidden: 'true',
+        });
+        this.mount.appendChild(host);
+        this.elements.sourcePeekCanvasHost = host;
+        return host;
+    }
+
+    revealRequestedMarkdown() {
+        const requestedOffset = Number(this.model?.revealMarkdownOffset);
+        const requestedEnd = Number(this.model?.revealMarkdownTo);
+        if (!Number.isFinite(requestedOffset)) return;
+        delete this.model.revealMarkdownOffset;
+        delete this.model.revealMarkdownTo;
+        this.restoreReadingPosition(requestedOffset);
+        if (Number.isFinite(requestedEnd) && requestedEnd > requestedOffset) {
+            this.editor?.flashRange?.(requestedOffset, requestedEnd);
+        }
+    }
+
+    restoreReadingPosition(offset) {
+        const requestedOffset = Number(offset);
+        if (!Number.isFinite(requestedOffset)) return;
+        const normalizedOffset = Math.max(0, Math.trunc(requestedOffset));
+        this.syncActiveNavigation(normalizedOffset);
+        this.editor.scrollToOffset?.(normalizedOffset);
+    }
+
+    schedulePersistedReadingPosition() {
+        if (this.destroyed
+            || this.model.status !== 'ready'
+            || this.model.renderMode === 'html'
+            || typeof this.model.onReadingPositionChange !== 'function') {
+            return;
+        }
+        if (this.readingPositionDelay <= 0) {
+            this.flushPersistedReadingPosition();
+            return;
+        }
+        if (this.readingPositionTimer != null) {
+            this.ownerWindow.clearTimeout?.(this.readingPositionTimer);
+        }
+        this.readingPositionTimer = this.ownerWindow.setTimeout(() => {
+            this.readingPositionTimer = null;
+            this.flushPersistedReadingPosition();
+        }, this.readingPositionDelay);
+    }
+
+    flushPersistedReadingPosition() {
+        if (this.readingPositionTimer != null) {
+            this.ownerWindow.clearTimeout?.(this.readingPositionTimer);
+            this.readingPositionTimer = null;
+        }
+        if (this.model.status !== 'ready'
+            || this.model.renderMode === 'html'
+            || typeof this.model.onReadingPositionChange !== 'function') {
+            return;
+        }
+        const sourceOffset = sourceOffsetForDisplayedReadingPosition(
+            this.activeNavigationOffset,
+            this.renderedTranslationView,
+            this.renderedTranslationBlockRanges
+        );
+        const anchor = createMarkdownReadingPositionAnchor(
+            this.model.markdown || '',
+            sourceOffset
+        );
+        if (anchor.offset <= 0) return;
+        const signature = readingPositionSignature(anchor);
+        if (signature === this.lastPersistedReadingSignature) return;
+        this.lastPersistedReadingSignature = signature;
+        // The save is debounced, so the model can still hold an older target.
+        // Keep it on the reader's live position: a later re-render that
+        // restores the saved position must not pull the view backwards.
+        this.model.restoreReadingOffset = anchor.offset;
+        try {
+            const result = this.model.onReadingPositionChange(anchor);
+            if (result && typeof result.catch === 'function') {
+                result.catch(error => this.zotero?.logError?.(error));
+            }
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+    }
+
+    createNoteItem(annotation, matched, markdownLength, markdown = '') {
+        const offset = matched
+            ? firstAnnotationOffset(annotation, markdownLength)
+            : null;
+        const button = this.createElement(
+            'button',
+            this.noteButtonAttributes(annotation, offset)
+        );
+        button.appendChild(this.createNoteMetadata(annotation, offset !== null));
+        const quote = this.createElement('span', { class: 'markdown-note-quote' });
+        const quoteText = this.annotationQuoteText(annotation, markdownLength, markdown);
+        appendInlineMathText(quote, quoteText);
+        button.appendChild(quote);
+        if (!annotation.comment && button.hasAttribute('aria-label') && quote.querySelector('math')) {
+            button.setAttribute('aria-label', this.t('viewer.noteJump', {
+                text: accessibleAnnotationText(renderedPlainText(quote)),
+            }));
+        }
+        if (annotation.comment) {
+            button.appendChild(this.createElement(
+                'span',
+                { class: 'markdown-note-comment' },
+                String(annotation.comment)
+            ));
+        }
+        const item = this.createElement('li', {
+            class: 'markdown-note-item',
+        });
+        item.appendChild(button);
+        if (this.zoteroNotesPanel?.available) {
+            const addToNote = this.createElement('button', {
+                class: 'markdown-note-add-to-note',
+                type: 'button',
+                'data-annotation-id': String(annotation.id || ''),
+            });
+            addToNote.appendChild(createLucideIcon(
+                this.document,
+                LUCIDE_ICONS.notebookPen,
+                { className: 'markdown-note-add-to-note-icon', size: 15 }
+            ));
+            item.appendChild(addToNote);
+            this.syncAddToNoteButton(addToNote, annotation);
+        }
+        if (!isMarkdownAnnotation(annotation)
+            && typeof this.model.onOpenAnnotationInPDF === 'function') {
+            const openPDF = this.createElement('button', {
+                class: 'markdown-note-open-pdf',
+                type: 'button',
+                'data-annotation-id': String(annotation.id || ''),
+                'aria-label': this.t('annotation.openInPDF'),
+                title: this.t('annotation.openInPDF'),
+            });
+            openPDF.appendChild(createLucideIcon(
+                this.document,
+                LUCIDE_ICONS.externalLink,
+                { className: 'markdown-note-open-pdf-icon', size: 15 }
+            ));
+            item.appendChild(openPDF);
+        }
+        else if (annotation.synchronization?.status === 'failed') {
+            const retry = this.createElement('button', {
+                class: 'markdown-note-sync-retry',
+                type: 'button',
+                'data-annotation-id': String(annotation.id || ''),
+                'aria-label': this.t('annotation.retrySync'),
+                title: this.t('annotation.retrySync'),
+            });
+            retry.appendChild(createLucideIcon(
+                this.document,
+                LUCIDE_ICONS.refreshCw,
+                { className: 'markdown-note-sync-retry-icon', size: 15 }
+            ));
+            item.appendChild(retry);
+        }
+        const deleteNote = this.createElement('button', {
+            class: 'markdown-note-delete',
+            type: 'button',
+            'data-annotation-id': String(annotation.id || ''),
+            'aria-label': this.t('annotation.delete'),
+            title: this.t('annotation.delete'),
+        });
+        deleteNote.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.trash2,
+            { className: 'markdown-note-delete-icon', size: 15 }
+        ));
+        item.appendChild(deleteNote);
+        return item;
+    }
+
+    annotationQuoteText(annotation, markdownLength, markdown = '') {
+        if (typeof markdown !== 'string' || !Number.isInteger(markdownLength)) {
+            return String(annotation?.text || '');
+        }
+        const range = annotation?.ranges?.[0];
+        if (!range
+            || !Number.isInteger(range.from)
+            || !Number.isInteger(range.to)
+            || range.from < 0
+            || range.to <= range.from
+            || range.to > markdownLength) {
+            return String(annotation?.text || '');
+        }
+        const completeRange = expandMarkdownRangeToMathBoundaries(
+            markdown,
+            range
+        );
+        // A figure caption lives in an image description, which doubles
+        // backslashes. The quote has to hand KaTeX the same TeX the caption
+        // shows, or `\\hat` is drawn as the word "hat".
+        return imageDescriptionSource(markdown, completeRange);
+    }
+
+    noteButtonAttributes(annotation, offset) {
+        const canJump = offset !== null;
+        const attributes = {
+            class: canJump
+                ? 'markdown-note-link'
+                : 'markdown-note-link is-note-unavailable',
+            type: 'button',
+            'data-annotation-id': String(annotation.id || ''),
+            style: `--mktero-annotation-color: ${safeAnnotationColor(
+                annotation.color
+            )};`,
+        };
+        if (!canJump) {
+            attributes.disabled = 'disabled';
+            return attributes;
+        }
+        attributes['data-offset'] = String(offset);
+        attributes['aria-label'] = this.t('viewer.noteJump', {
+            text: accessibleAnnotationText(
+                annotation.comment || annotation.text
+            ),
+        });
+        return attributes;
+    }
+
+    createNoteMetadata(annotation, canJump) {
+        const metadata = this.createElement('span', {
+            class: 'markdown-note-metadata',
+        });
+        metadata.appendChild(this.createElement('span', {
+            class: 'markdown-note-color',
+            style: `--mktero-annotation-color: ${safeAnnotationColor(
+                annotation.color
+            )};`,
+            'aria-hidden': 'true',
+        }));
+        const pageLabel = annotationPageLabel(annotation);
+        if (pageLabel) {
+            metadata.appendChild(this.createElement(
+                'span',
+                { class: 'markdown-note-page' },
+                this.t('annotation.page', { page: pageLabel })
+            ));
+        }
+        if (!canJump) {
+            metadata.appendChild(this.createElement(
+                'span',
+                { class: 'markdown-note-unavailable' },
+                this.t(annotationUnavailableLabelKey(annotation))
+            ));
+        }
+        const synchronization = this.createNoteSynchronization(annotation);
+        if (synchronization) metadata.appendChild(synchronization);
+        return metadata;
+    }
+
+    createNoteSynchronization(annotation) {
+        const status = annotation.synchronization?.status;
+        if (status !== 'pending' && status !== 'failed') return null;
+        const failed = status === 'failed';
+        const label = failed
+            ? this.t(annotationSynchronizationLabelKey(
+                annotation.synchronization
+            ))
+            : this.t('annotation.syncPending');
+        const element = this.createElement('span', {
+            class: `markdown-note-sync markdown-note-sync--${status}`,
+            title: label,
+        });
+        element.appendChild(createLucideIcon(
+            this.document,
+            failed ? LUCIDE_ICONS.triangleAlert : LUCIDE_ICONS.clock,
+            { className: 'markdown-note-sync-icon', size: 13 }
+        ));
+        element.appendChild(this.createElement(
+            'span',
+            { class: 'markdown-note-sync-label' },
+            label
+        ));
+        return element;
+    }
+
+    async retryMarkdownAnnotationSynchronization(annotationID) {
+        if (typeof this.model.onRetryMarkdownAnnotationSynchronization
+            !== 'function') {
+            throw new Error('Markdown annotation synchronization is unavailable');
+        }
+        const retried = await this.model
+            .onRetryMarkdownAnnotationSynchronization(annotationID);
+        const current = findOverlayAnnotation(
+            this.model.annotationOverlay,
+            annotationID
+        );
+        if (!isMarkdownAnnotation(current)) return retried;
+        this.replaceVisibleAnnotation(annotationID, {
+            ...current,
+            synchronization: { status: 'pending' },
+        });
+        return retried;
+    }
+
+    openLink(href) {
+        if (!href) return;
+        const link = String(href);
+        if (link.startsWith('#')) {
+            this.scrollToFragment(link.slice(1));
+            return;
+        }
+        const openPdfMatch = link.match(/^zotero:\/\/open-pdf\/(?:library|groups\/\d+)\/items\/([A-Za-z0-9]+)(?:\?page=(\d+))?/i);
+        if (openPdfMatch) {
+            const page = openPdfMatch[2] ? parseInt(openPdfMatch[2], 10) : 1;
+            const pageIndex = Math.max(0, page - 1);
+            let navigated = false;
+            if (typeof this.openSourceLocation === 'function') {
+                try {
+                    this.openSourceLocation({ pageIndex, bbox: [0, 0, 1000, 1000] });
+                    navigated = true;
+                }
+                catch {}
+            }
+            if (!navigated && this.zotero) {
+                const attachmentKey = openPdfMatch[1];
+                let item = null;
+                try {
+                    const libraryID = this.zotero.Libraries?.userLibraryID || 1;
+                    item = this.zotero.Items?.getByLibraryAndKey?.(libraryID, attachmentKey);
+                } catch {}
+                const targetItemID = item?.id || this.model?.sourceItemID || this.model?.itemID;
+                if (targetItemID && typeof this.zotero.Reader?.open === 'function') {
+                    this.zotero.Reader.open(targetItemID).then(reader => {
+                        reader?.navigate?.({ pageIndex });
+                    }).catch(() => {});
+                    return;
+                }
+            }
+            if (navigated) return;
+        }
+        if (this.zotero?.launchURL) {
+            this.zotero.launchURL(link);
+        }
+    }
+
+    scrollToFragment(fragment) {
+        if (!fragment) return;
+        let id;
+        try {
+            id = decodeURIComponent(fragment).replace(/^#+/, '').replace(/^\^+/, '');
+        }
+        catch {
+            id = String(fragment).replace(/^#+/, '').replace(/^\^+/, '');
+        }
+        const normalizedID = id.toLowerCase();
+        let targetEl = this.mount?.getElementById?.(id) || this.mount?.getElementById?.(normalizedID);
+        if (!targetEl && this.elements?.editorHost) {
+            targetEl = this.elements.editorHost.querySelector?.(`[id="${id}" i]`);
+        }
+        if (!targetEl && this.elements?.snapshotHost) {
+            targetEl = this.elements.snapshotHost.querySelector?.(`[id="${id}" i]`);
+        }
+        if (targetEl) {
+            if (this.renderedRenderMode !== 'html') this.recordNavigationPoint();
+            targetEl.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            return;
+        }
+        let offset = this.fragmentIndex.has(id)
+            ? this.fragmentIndex.get(id)
+            : this.fragmentIndex.get(normalizedID);
+        if (!Number.isFinite(offset) && typeof this.renderedMarkdown === 'string') {
+            const escaped = id.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+            const commentMatch = this.renderedMarkdown.match(new RegExp(`<!--\\s*sdt(?:-anchor)?:\\s*${escaped}\\s*-->`, 'i'));
+            if (commentMatch && Number.isFinite(commentMatch.index)) {
+                const text = this.renderedMarkdown;
+                const lineStart = text.lastIndexOf('\n', commentMatch.index - 1) + 1;
+                const lineEndIdx = text.indexOf('\n', commentMatch.index + commentMatch[0].length);
+                const lineEnd = lineEndIdx === -1 ? text.length : lineEndIdx;
+                const remainder = text.slice(lineStart, lineEnd)
+                    .replace(/<!--\s*sdt(?:-anchor)?:\s*[a-zA-Z0-9_.-]+\s*-->/gi, '')
+                    .trim();
+                offset = lineStart;
+                if (remainder === '' && lineEndIdx !== -1) {
+                    let cursor = lineEndIdx + 1;
+                    while (cursor < text.length) {
+                        const nextNL = text.indexOf('\n', cursor);
+                        const nextEnd = nextNL === -1 ? text.length : nextNL;
+                        const nextRemainder = text.slice(cursor, nextEnd)
+                            .replace(/<!--\s*sdt(?:-anchor)?:\s*[a-zA-Z0-9_.-]+\s*-->/gi, '')
+                            .trim();
+                        if (nextRemainder !== '') {
+                            offset = cursor;
+                            break;
+                        }
+                        if (nextNL === -1) break;
+                        cursor = nextNL + 1;
+                    }
+                }
+            }
+            else {
+                const anchorMatch = this.renderedMarkdown.match(new RegExp(`(?:^|\\s)\\^${escaped}\\b`, 'i'));
+                if (anchorMatch && Number.isFinite(anchorMatch.index)) {
+                    offset = anchorMatch.index;
+                }
+                else {
+                    const headingMatch = this.renderedMarkdown.match(new RegExp(`^#{1,6}\\s+.*${escaped}.*$`, 'mi'));
+                    if (headingMatch && Number.isFinite(headingMatch.index)) {
+                        offset = headingMatch.index;
+                    }
+                }
+            }
+        }
+        if (!Number.isFinite(offset)) return;
+        this.recordNavigationPoint();
+        this.restoreReadingPosition(offset);
+    }
+
+    showRestoredFigure(figure) {
+        if (this.destroyed || figure?.id == null) return;
+        if (figure.crop) {
+            const pending = this.model?.pendingFigureAssets instanceof Map
+                ? this.model.pendingFigureAssets
+                : null;
+            if (pending !== this.cropPendingFigures) {
+                this.restoredFigureCrops.clear();
+                this.revokeRestoredFigureURLs(false);
+                this.cropPendingFigures = pending;
+            }
+        }
+        this.editor.showRestoredFigure(figure);
+        if (figure.crop) this.restoredFigureCrops.set(figure.id, figure);
+    }
+
+    resolveRestoredFigureURL(figure) {
+        const assetPath = typeof figure?.assetPath === 'string'
+            ? figure.assetPath
+            : '';
+        const data = figure?.crop?.data;
+        const mimeType = figure?.crop?.mimeType;
+        if (!assetPath || !data || typeof mimeType !== 'string' || !mimeType) {
+            return null;
+        }
+        const key = figure.id == null ? assetPath : String(figure.id);
+        const existing = this.restoredFigureURLs.get(key);
+        if (existing) return existing;
+        const URLAPI = this.ownerWindow.URL || globalThis.URL;
+        const BlobType = this.ownerWindow.Blob || globalThis.Blob;
+        const url = URLAPI.createObjectURL(new BlobType(
+            [data],
+            { type: mimeType }
+        ));
+        this.restoredFigureURLs.set(key, url);
+        return url;
+    }
+
+    syncRetainedFigureCrops(pendingFigures) {
+        const next = pendingFigures instanceof Map ? pendingFigures : null;
+        if (next === this.cropPendingFigures) return;
+        this.cropPendingFigures = next;
+        this.restoredFigureCrops.clear();
+        this.revokeRestoredFigureURLs(false);
+    }
+
+    replayRetainedFigures() {
+        if (this.destroyed) return;
+        for (const figure of this.restoredFigureCrops.values()) {
+            this.editor.showRestoredFigure(figure);
+        }
+    }
+
+    syncAssetURLs() {
+        if (this.renderedAssets === this.model.assets) return false;
+        this.revokeAssetURLs();
+        this.renderedAssets = this.model.assets;
+        const URLAPI = this.ownerWindow.URL || globalThis.URL;
+        const BlobType = this.ownerWindow.Blob || globalThis.Blob;
+        for (const asset of this.model.assets || []) {
+            if (!asset?.path || !asset?.mimeType || !asset?.data) continue;
+            const path = normalizeZipPath(asset.path);
+            const url = URLAPI.createObjectURL(new BlobType(
+                [asset.data],
+                { type: asset.mimeType }
+            ));
+            this.assetURLs.set(path, url);
+        }
+        return true;
+    }
+
+    revokeAssetURLs() {
+        const URLAPI = this.ownerWindow.URL || globalThis.URL;
+        for (const url of this.assetURLs.values()) URLAPI.revokeObjectURL(url);
+        this.assetURLs = new Map();
+        this.renderedAssets = undefined;
+        this.revokeRestoredFigureURLs(true);
+    }
+
+    // A revoked crop URL stays on the painted widget until the restored-figure
+    // map changes. Re-show the stored crop so the next render mints a live URL.
+    revokeRestoredFigureURLs(refresh) {
+        const URLAPI = this.ownerWindow.URL || globalThis.URL;
+        for (const url of this.restoredFigureURLs.values()) {
+            URLAPI.revokeObjectURL(url);
+        }
+        this.restoredFigureURLs = new Map();
+        if (!refresh || this.destroyed) return;
+        if (typeof this.editor?.showRestoredFigure !== 'function') return;
+        for (const figure of this.restoredFigureCrops.values()) {
+            this.editor.showRestoredFigure(figure);
+        }
+    }
+
+    syncSnapshot() {
+        const elements = this.elements;
+        if (this.renderedSnapshotHTML === this.model.snapshotHTML
+            && this.renderedSnapshotAssets === this.model.snapshotAssets) {
+            return;
+        }
+        this.revokeSnapshotURLs();
+        this.renderedSnapshotHTML = this.model.snapshotHTML || '';
+        this.renderedSnapshotAssets = this.model.snapshotAssets;
+        const URLAPI = this.ownerWindow.URL || globalThis.URL;
+        const BlobType = this.ownerWindow.Blob || globalThis.Blob;
+        for (const asset of this.model.snapshotAssets || []) {
+            if (!asset?.attachmentKey || !asset?.mimeType || !asset?.data) continue;
+            const url = URLAPI.createObjectURL(new BlobType(
+                [asset.data],
+                { type: asset.mimeType }
+            ));
+            this.snapshotURLs.set(String(asset.attachmentKey), url);
+        }
+        const template = this.createElement('template');
+        template.innerHTML = this.model.snapshotHTML || '';
+        sanitizeSnapshotFragment(template.content, this.snapshotURLs);
+        elements.snapshotHost.replaceChildren(...template.content.childNodes);
+        enhanceRenderedCodeBlocks(elements.snapshotHost, this.document, {
+            copyCode: typeof this.model?.onCopyCode === 'function'
+                ? (code, options) => this.copyCode(code, options)
+                : null,
+            translate: this.t,
+        });
+        enhanceRenderedMathBlocks(elements.snapshotHost, this.document, {
+            copyCode: typeof this.model?.onCopyCode === 'function'
+                ? (code, options) => this.copyCode(code, options)
+                : null,
+            translate: this.t,
+        });
+        enhanceRenderedTableBlocks(elements.snapshotHost, this.document, {
+            copyCode: typeof this.model?.onCopyCode === 'function'
+                ? (code, options) => this.copyCode(code, options)
+                : null,
+            translate: this.t,
+        });
+        this.syncSnapshotFragmentTargets();
+    }
+
+    syncSnapshotFragmentTargets() {
+        const headings = [...this.elements.snapshotHost.querySelectorAll(
+            'h1, h2, h3, h4, h5, h6'
+        )];
+        const usedIDs = new Set(
+            [...this.elements.snapshotHost.querySelectorAll('[id]')]
+                .map(element => element.getAttribute('id'))
+                .filter(Boolean)
+        );
+        let fragmentIndex = 0;
+        for (const heading of headings) {
+            if (!heading.textContent?.trim()) continue;
+            if (heading.getAttribute('id')) {
+                fragmentIndex++;
+                continue;
+            }
+            heading.setAttribute(
+                'id',
+                createMarkdownFragmentID(
+                    heading.textContent,
+                    fragmentIndex,
+                    usedIDs
+                )
+            );
+            fragmentIndex++;
+        }
+    }
+
+    revokeSnapshotURLs() {
+        const URLAPI = this.ownerWindow.URL || globalThis.URL;
+        for (const url of this.snapshotURLs.values()) URLAPI.revokeObjectURL(url);
+        this.snapshotURLs = new Map();
+        this.renderedSnapshotHTML = undefined;
+        this.renderedSnapshotAssets = undefined;
+    }
+
+    resolveImageURL(source) {
+        const path = String(source || '').split(/[?#]/, 1)[0];
+        if (!path || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith('/')) {
+            return null;
+        }
+        let decodedPath;
+        try {
+            decodedPath = decodeURIComponent(path);
+        }
+        catch {
+            return null;
+        }
+        return this.assetURLs.get(
+            resolveZipPath(this.model.assetBasePath || '', decodedPath)
+        ) || null;
+    }
+}
+
+function hasLocalImportReparseConfirmation(model) {
+    if (model.errorAction === 'local-import'
+        || model.warningAction === 'local-import') {
+        return true;
+    }
+    try {
+        return JSON.parse(model.parserProfile)?.source === 'llm-for-zotero';
+    }
+    catch {
+        return false;
+    }
+}
+
+function readingPositionSignature(anchor) {
+    return [
+        Math.max(0, Math.trunc(Number(anchor?.offset) || 0)),
+        String(anchor?.headingKey || ''),
+        Math.max(0, Math.trunc(Number(anchor?.headingOccurrence) || 0)),
+        Math.max(0, Math.trunc(Number(anchor?.relativeOffset) || 0)),
+    ].join(':');
+}
+
+function sourceOffsetForDisplayedReadingPosition(offset, view, blockRanges) {
+    const requested = Number(offset);
+    if (!Number.isFinite(requested)) return 0;
+    const normalized = Math.max(0, Math.trunc(requested));
+    if (view !== 'translated' && view !== 'compare') return normalized;
+    const translationAnchor = createTranslationReadingPositionAnchor(
+        normalized,
+        view,
+        blockRanges
+    );
+    const sourceOffset = resolveTranslationReadingPosition(
+        translationAnchor,
+        'original',
+        blockRanges
+    );
+    return sourceOffset === null ? normalized : sourceOffset;
+}
+
+function findActiveNavigationItem(elements, offset) {
+    let active = null;
+    let activeOffset = -1;
+    for (const element of elements) {
+        const itemOffset = Number(element.getAttribute('data-offset'));
+        if (!Number.isFinite(itemOffset)
+            || itemOffset > offset
+            || itemOffset < activeOffset) {
+            continue;
+        }
+        active = element;
+        activeOffset = itemOffset;
+    }
+    return active;
+}
+
+function mapSourceOffsetToComparison(offset, sourceRanges) {
+    if (!Array.isArray(sourceRanges)) return offset;
+    const range = sourceRanges.find(candidate => (
+        Number.isSafeInteger(candidate?.sourceFrom)
+        && Number.isSafeInteger(candidate?.sourceTo)
+        && Number.isSafeInteger(candidate?.comparisonFrom)
+        && offset >= candidate.sourceFrom
+        && offset <= candidate.sourceTo
+    ));
+    return range
+        ? range.comparisonFrom + offset - range.sourceFrom
+        : offset;
+}
+
+// Every value the document layer of `render` derives its output from, in a
+// fixed order. Translation progress, stage, and block counters are deliberately
+// absent: they move on every streaming delta and must not rebuild the reading
+// surface.
+function collectDocumentLayerInputs(
+    model,
+    markdown,
+    translatedView,
+    comparisonView
+) {
+    return [
+        model.renderMode,
+        markdown,
+        translatedView,
+        comparisonView,
+        model.figureMap,
+        model.translationBlockRanges,
+        model.comparisonSourceRanges,
+        model.comparisonTranslationRanges,
+        model.translationBlocks,
+        model.translationFailedBlocks,
+        model.translationTargetLanguage,
+        model.translationStatus,
+        model.annotationOverlay,
+        model.sourceMap,
+        model.chromeRanges,
+        model.documentStructure,
+        model.title,
+        model.pdfOutline,
+        model.pendingFigureAssets,
+        model.assets,
+        model.correctionMode,
+        model.editableBlocks,
+        model.correctedBlockIDs,
+        model.cacheKey,
+    ];
+}
+
+function sameIdentityList(previous, next) {
+    if (!Array.isArray(previous) || previous.length !== next.length) return false;
+    for (let index = 0; index < next.length; index++) {
+        if (!Object.is(previous[index], next[index])) return false;
+    }
+    return true;
+}
+
+function translationViewName(translatedView, comparisonView) {
+    if (comparisonView) return 'compare';
+    return translatedView ? 'translated' : 'original';
+}
+
+function createVisibleTranslationFailures(
+    model,
+    translatedView,
+    comparisonView
+) {
+    if (!translatedView && !comparisonView) return [];
+    const view = translatedView ? 'translated' : 'compare';
+    return translationFailureRangesForView(model, view);
+}
+
+function createVisibleTranslationPairs(model, translatedView, comparisonView) {
+    const translatableIDs = new Set(
+        (model.translationBlocks || []).map(translation => translation.id)
+    );
+    const failedIDs = new Set(
+        (model.translationFailedBlocks || []).map(failure => failure.id)
+    );
+    return (model.translationBlockRanges || []).flatMap(range => {
+        const failed = failedIDs.has(range?.id);
+        if (!translatedView && !comparisonView && !failed) return [];
+        const sourceFrom = comparisonView
+            ? range?.comparisonSourceFrom
+            : !translatedView
+                ? range?.sourceFrom
+                : null;
+        const sourceTo = comparisonView
+            ? range?.comparisonSourceTo
+            : !translatedView
+                ? range?.sourceTo
+                : null;
+        const translatedFrom = translatedView
+            ? range?.translatedFrom
+            : comparisonView
+                ? range?.comparisonTranslationFrom
+                : null;
+        const translatedTo = translatedView
+            ? range?.translatedTo
+            : comparisonView
+                ? range?.comparisonTranslationTo
+                : null;
+        const validSource = Number.isSafeInteger(sourceFrom)
+            && Number.isSafeInteger(sourceTo)
+            && sourceTo > sourceFrom;
+        const validTranslation = Number.isSafeInteger(translatedFrom)
+            && Number.isSafeInteger(translatedTo)
+            && translatedTo > translatedFrom;
+        if (!range?.id
+            || !translatableIDs.has(range.id)
+            || !validSource && !validTranslation) {
+            return [];
+        }
+        return [{
+            id: range.id,
+            ...(validSource ? { sourceFrom, sourceTo } : {}),
+            ...(validTranslation ? { translatedFrom, translatedTo } : {}),
+        }];
+    });
+}
+
+function mapAnnotationOverlayToComparison(overlay, blockRanges) {
+    const source = overlay || createEmptyAnnotationOverlay();
+    return {
+        matched: (source.matched || []).flatMap(annotation => {
+            const ranges = (annotation.ranges || []).map(range => (
+                mapSourceRangeToComparison(range, blockRanges)
+            ));
+            return ranges.length && ranges.every(Boolean)
+                ? [{ ...annotation, ranges }]
+                : [];
+        }),
+        unmatched: [...(source.unmatched || [])],
+    };
+}
+
+// A document whose producer leveled its headings from the paper's numbering
+// keeps those levels in the outline.
+function outlineHeadingLevels(documentStructure) {
+    return headingLevelsForDocumentStructure(documentStructure);
+}
+
+function mapChromeRangesToComparison(chromeRanges, blockRanges) {
+    if (!Array.isArray(chromeRanges)) return [];
+    return chromeRanges.flatMap(range => {
+        const mapped = mapSourceRangeToComparison(range, blockRanges);
+        return mapped ? [mapped] : [];
+    });
+}
+
+function mapSourceMapToComparison(sourceMap, blockRanges) {
+    if (!Array.isArray(sourceMap)) return [];
+    return sourceMap.flatMap(entry => {
+        const range = mapSourceRangeToComparison({
+            from: entry.markdownFrom,
+            to: entry.markdownTo,
+        }, blockRanges);
+        if (!range) return [];
+        const locationRanges = Array.isArray(entry.locationRanges)
+            ? entry.locationRanges.flatMap(locationRange => {
+                const mapped = mapSourceRangeToComparison({
+                    from: locationRange.markdownFrom,
+                    to: locationRange.markdownTo,
+                }, blockRanges);
+                return mapped ? [{
+                    ...locationRange,
+                    markdownFrom: mapped.from,
+                    markdownTo: mapped.to,
+                }] : [];
+            })
+            : undefined;
+        return [{
+            ...entry,
+            markdownFrom: range.from,
+            markdownTo: range.to,
+            ...(locationRanges === undefined ? {} : { locationRanges }),
+        }];
+    });
+}
+
+function mapComparisonTargetToSource(target, blockRanges) {
+    if (target?.kind === 'selection') {
+        const ranges = Array.isArray(target.ranges)
+            ? target.ranges.map(range => (
+                mapComparisonRangeToSource(range, blockRanges)
+            ))
+            : [];
+        return ranges.length && ranges.every(Boolean)
+            ? { ...target, ranges }
+            : null;
+    }
+    if (target?.kind === 'block') {
+        const range = mapComparisonRangeToSource(target, blockRanges);
+        return range ? { ...target, ...range } : null;
+    }
+    return null;
+}
+
+// Re-locates a selection read from an older document with the same text and
+// quote matching the local annotation store applies to saved highlights. The
+// store here is in memory and only ever holds this one draft.
+async function relocateMarkdownAnnotation(markdown, annotation) {
+    const text = String(annotation?.text || '');
+    if (typeof markdown !== 'string' || !text.trim()) return null;
+    const ranges = Array.isArray(annotation?.ranges) ? annotation.ranges : [];
+    const draft = {
+        id: 'mktero-relocation',
+        source: 'markdown',
+        type: 'highlight',
+        text,
+        comment: '',
+        color: '#ffd400',
+        ranges: ranges.length ? ranges : [{ from: 0, to: 1 }],
+        ...(annotation?.textQuote ? { textQuote: annotation.textQuote } : {}),
+    };
+    let stored = [draft];
+    const matcher = new MarkdownLocalAnnotations({
+        store: {
+            get: async () => stored,
+            put: async (_itemID, annotations) => {
+                stored = annotations;
+            },
+        },
+    });
+    try {
+        const result = await matcher.resolve('relocation', markdown);
+        const [match] = result.matched;
+        if (!match?.ranges?.length) return null;
+        // Unique text alone can be the wrong passage: the selected words may
+        // have been deleted and the same words exist elsewhere. When both
+        // sides of the saved quote disagree with the new place, refuse.
+        if (annotation?.textQuote && !quoteContextAgrees(
+            annotation.textQuote,
+            createMarkdownAnnotationTextQuote(markdown, match.ranges)
+        )) {
+            return null;
+        }
+        const { textQuote: _staleQuote, ...withoutQuote } = annotation;
+        return {
+            ...withoutQuote,
+            ranges: match.ranges.map(range => ({
+                from: range.from,
+                to: range.to,
+            })),
+        };
+    }
+    catch {
+        return null;
+    }
+    finally {
+        matcher.dispose();
+    }
+}
+
+// The saved quote is the text around the selection when it was made. One side
+// still agreeing is enough, since an edit next to the selection changes only
+// that side. A side that was empty (document start or end) agrees.
+const QUOTE_CONTEXT_CHARS = 16;
+
+function quoteContextAgrees(saved, current) {
+    if (!current) return false;
+    const normalize = value => String(value || '').replace(/\s+/gu, ' ').trim();
+    const prefix = normalize(saved.prefix).slice(-QUOTE_CONTEXT_CHARS);
+    const suffix = normalize(saved.suffix).slice(0, QUOTE_CONTEXT_CHARS);
+    const prefixAgrees = !prefix
+        || normalize(current.prefix).endsWith(prefix);
+    const suffixAgrees = !suffix
+        || normalize(current.suffix).startsWith(suffix);
+    return prefixAgrees || suffixAgrees;
+}
+
+function mapComparisonAnnotationToSource(annotation, blockRanges) {
+    const ranges = Array.isArray(annotation?.ranges)
+        ? annotation.ranges.map(range => (
+            mapComparisonRangeToSource(range, blockRanges)
+        ))
+        : [];
+    return ranges.length && ranges.every(Boolean)
+        ? { ...annotation, ranges }
+        : null;
+}
+
+function orderedAnnotationEntries(annotationOverlay) {
+    const matched = Array.isArray(annotationOverlay?.matched)
+        ? annotationOverlay.matched
+            .filter(isAnnotationEntry)
+            .map(annotation => ({ annotation, matched: true }))
+        : [];
+    const unmatched = Array.isArray(annotationOverlay?.unmatched)
+        ? annotationOverlay.unmatched
+            .filter(isAnnotationEntry)
+            .map(annotation => ({ annotation, matched: false }))
+        : [];
+    return [...matched, ...unmatched].sort((left, right) => (
+        comparePdfAnnotations(left.annotation, right.annotation)
+    ));
+}
+
+function firstAnnotationOffset(annotation, markdownLength) {
+    if (!Number.isInteger(markdownLength) || markdownLength < 0) return null;
+    for (const range of annotation?.ranges || []) {
+        if (Number.isInteger(range?.from)
+            && Number.isInteger(range?.to)
+            && range.from >= 0
+            && range.to > range.from
+            && range.to <= markdownLength) {
+            return range.from;
+        }
+    }
+    return null;
+}
+
+function isAnnotationEntry(annotation) {
+    return Boolean(annotation && typeof annotation === 'object');
+}
+
+function mapAnnotationOverlay(annotationOverlay, annotationID, transform) {
+    const targetID = String(annotationID || '');
+    return transformAnnotationOverlay(annotationOverlay, annotations => (
+        annotations.map(annotation => (
+            String(annotation?.id || '') === targetID
+                ? transform(annotation)
+                : annotation
+        ))
+    ));
+}
+
+function appendMatchedAnnotation(annotationOverlay, annotation) {
+    const overlay = annotationOverlay || createEmptyAnnotationOverlay();
+    return {
+        ...overlay,
+        matched: [...(overlay.matched || []), annotation],
+        unmatched: [...(overlay.unmatched || [])],
+    };
+}
+
+// The ids a grouped action reports reaching, or just the one it was asked
+// about when the action reports nothing.
+function reachedAnnotationIDs(reached, annotationID) {
+    const ids = Array.isArray(reached)
+        ? reached.map(id => String(id || '')).filter(Boolean)
+        : [];
+    return ids.length ? ids : [String(annotationID || '')];
+}
+
+function findOverlayAnnotation(annotationOverlay, annotationID) {
+    const targetID = String(annotationID || '');
+    return [
+        ...(annotationOverlay?.matched || []),
+        ...(annotationOverlay?.unmatched || []),
+    ].find(annotation => String(annotation?.id || '') === targetID) || null;
+}
+
+function isMarkdownAnnotation(annotation) {
+    return annotation?.source === 'markdown';
+}
+
+function annotationUnavailableLabelKey(annotation) {
+    return annotation?.reason === 'ambiguous'
+        ? 'viewer.noteAmbiguous'
+        : 'viewer.noteUnavailable';
+}
+
+function annotationUpdate(annotation, changes) {
+    return {
+        ...changes,
+        text: annotation.text,
+        ranges: annotation.ranges,
+    };
+}
+
+function filterAnnotationOverlay(annotationOverlay, annotationID) {
+    const targetID = String(annotationID || '');
+    const keep = annotation => String(annotation?.id || '') !== targetID;
+    return transformAnnotationOverlay(
+        annotationOverlay,
+        annotations => annotations.filter(keep)
+    );
+}
+
+function transformAnnotationOverlay(annotationOverlay, transform) {
+    const overlay = annotationOverlay || createEmptyAnnotationOverlay();
+    return {
+        ...overlay,
+        matched: transform(overlay.matched || []),
+        unmatched: transform(overlay.unmatched || []),
+    };
+}
+
+function appendChildren(parent, ...children) {
+    for (const child of children) parent.appendChild(child);
+}
+
+function isAvailableTranslationStatus(status) {
+    return status === 'ready' || status === 'partial';
+}
+
+function hasAvailableTranslation(model) {
+    return isAvailableTranslationStatus(model?.translationStatus)
+        || model?.translationStatus === 'loading'
+            && Array.isArray(model.translationBlocks)
+            && model.translationBlocks.length > 0
+            && typeof model.translatedMarkdown === 'string'
+            && typeof model.comparisonMarkdown === 'string';
+}
+
+function hasCompleteTranslation(model) {
+    return hasVisibleCompleteTranslation(model)
+        || normalizedCachedTranslationLanguages(
+            model?.translationCachedLanguages
+        ).length > 0;
+}
+
+function hasVisibleCompleteTranslation(model) {
+    return (model?.translationStatus === 'ready'
+            || model?.translationStatus === 'loading'
+                && (model.translationFailedBlocks || []).length === 0)
+        && hasAvailableTranslation(model);
+}
+
+function hasTranslationLanguageMismatch(model) {
+    const configured = String(
+        model?.translationConfiguredTargetLanguage || ''
+    );
+    const visible = String(model?.translationTargetLanguage || '');
+    return Boolean(configured && visible && configured !== visible);
+}
+
+function translationActionLabelKey(model) {
+    if (model?.translationStatus === 'loading') {
+        return 'ai.cancelDocumentTranslation';
+    }
+    if (hasTranslationLanguageMismatch(model)) return 'ai.translateDocument';
+    if (model?.translationStatus === 'partial') {
+        return 'ai.retryDocumentTranslation';
+    }
+    return isAvailableTranslationStatus(model?.translationStatus)
+        ? 'ai.translatedDocument'
+        : 'ai.translateDocument';
+}
+
+function translationLanguageMessageKey(language) {
+    return {
+        'zh-CN': 'preferences.ai.language.zhCN',
+        'zh-TW': 'preferences.ai.language.zhTW',
+        'ja-JP': 'preferences.ai.language.jaJP',
+        'ko-KR': 'preferences.ai.language.koKR',
+        'es-ES': 'preferences.ai.language.esES',
+        'fr-FR': 'preferences.ai.language.frFR',
+        'pt-BR': 'preferences.ai.language.ptBR',
+    }[String(language || '')] || '';
+}
+
+function normalizedCachedTranslationLanguages(values) {
+    if (!Array.isArray(values)) return [];
+    return [...new Set(values.map(value => String(value || '').trim()))]
+        .filter(isSupportedAITargetLanguage);
+}
+
+function normalizedTranslationLanguage(language) {
+    const normalized = String(language || '').trim();
+    return isSupportedAITargetLanguage(normalized) ? normalized : '';
+}
+
+function createFontOptions(definitions) {
+    return Object.freeze(definitions.map(([value, labelKey, family]) => (
+        Object.freeze({ value, labelKey, family })
+    )));
+}
+
+function visibleTranslationFailureRanges(model) {
+    const view = model.translationView || 'original';
+    return translationFailureRangesForView(model, view)
+        .map(failure => ({ id: failure.id, from: failure.from }))
+        .sort((left, right) => left.from - right.from);
+}
+
+function translationFailureRangesForView(model, view) {
+    const rangesByID = new Map(
+        (model.translationBlockRanges || []).map(range => [range.id, range])
+    );
+    return (model.translationFailedBlocks || []).flatMap(failure => {
+        const block = rangesByID.get(failure.id);
+        const from = view === 'translated'
+            ? block?.translatedFrom
+            : view === 'compare'
+                ? block?.comparisonSourceFrom
+                : block?.sourceFrom;
+        const to = view === 'translated'
+            ? block?.translatedTo
+            : view === 'compare'
+                ? block?.comparisonSourceTo
+                : block?.sourceTo;
+        return Number.isSafeInteger(from)
+            && Number.isSafeInteger(to)
+            && to > from
+            ? [{ id: failure.id, from, to }]
+            : [];
+    });
+}
+
+function resolveZipPath(basePath, relativePath) {
+    const segments = `${basePath}/${relativePath}`.split('/');
+    const resolved = [];
+    for (const segment of segments) {
+        if (!segment || segment === '.') continue;
+        if (segment === '..') {
+            resolved.pop();
+            continue;
+        }
+        resolved.push(segment);
+    }
+    return resolved.join('/');
+}
+
+function normalizeZipPath(path) {
+    return resolveZipPath('', String(path).replace(/\\/g, '/'));
+}
+
+function sanitizeSnapshotFragment(fragment, snapshotURLs) {
+    for (const element of fragment.querySelectorAll?.(
+        'script,iframe,object,embed,form,style,svg,base,meta,link,video,audio,source,track'
+    ) || []) {
+        element.remove();
+    }
+    for (const element of fragment.querySelectorAll?.('*') || []) {
+        for (const attribute of [...element.attributes || []]) {
+            const name = attribute.name.toLowerCase();
+            const value = attribute.value;
+            if (name.startsWith('on')) {
+                element.removeAttribute(attribute.name);
+                continue;
+            }
+            if (name === 'style'
+                || name === 'srcset'
+                || name === 'formaction'
+                || name === 'poster'
+                || name === 'xlink:href') {
+                element.removeAttribute(attribute.name);
+                continue;
+            }
+            if (name === 'href' && !isSafeSnapshotLinkURL(value)) {
+                element.removeAttribute(attribute.name);
+                continue;
+            }
+            if (name === 'src') {
+                element.removeAttribute(attribute.name);
+            }
+        }
+        if (element.localName?.toLowerCase() === 'img') {
+            const attachmentKey = element.getAttribute('data-attachment-key');
+            const imageURL = snapshotURLs.get(String(attachmentKey || ''));
+            if (imageURL) {
+                element.setAttribute('src', imageURL);
+            }
+            else if (attachmentKey) {
+                element.removeAttribute('src');
+            }
+        }
+    }
+}
+
+function isSafeSnapshotLinkURL(value) {
+    const source = String(value || '').trim();
+    return /^https?:\/\//i.test(source)
+        || /^zotero:\/\//i.test(source)
+        || source.startsWith('#');
+}
+
+// 'back' for Alt+Left / Cmd+[, 'forward' for Alt+Right / Cmd+], else false.
+// The window-level listener sees keys pressed anywhere in the window, so a
+// caret that belongs to a field keeps the chord: Alt+Arrow and Cmd+bracket are
+// text editing chords there.
+const TEXT_INPUT_TYPES = new Set([
+    'text',
+    'search',
+    'email',
+    'url',
+    'tel',
+    'password',
+    'number',
+    'date',
+    'datetime-local',
+    'month',
+    'time',
+    'week',
+]);
+
+function isTextEditingOrigin(element) {
+    if (!element) return false;
+    if (element.isContentEditable) return true;
+    const tagName = String(element.tagName || '').toUpperCase();
+    if (['TEXTAREA', 'TEXTBOX', 'SELECT'].includes(tagName)) return true;
+    if (tagName !== 'INPUT') return false;
+    return TEXT_INPUT_TYPES.has(String(element.type || 'text').toLowerCase());
+}
+
+// The parent window's active element is the frame, not the caret inside it.
+function isExternalTextFocus(element) {
+    if (!element || element.nodeType !== 1) return false;
+    if (isTextEditingOrigin(element)) return true;
+    const tagName = String(element.localName || '').toLowerCase();
+    if (tagName === 'iframe' || tagName === 'browser' || tagName === 'frame') {
+        return true;
+    }
+    return typeof element.closest === 'function'
+        && Boolean(element.closest('note-editor'));
+}
+
+// Alt+Arrow is the history chord on Windows and Linux, Cmd+bracket on macOS.
+// The bracket is matched by position as well as by character: a layout or an
+// input method can report a different `key` for the same physical press.
+function navigationChord(event) {
+    const altOnly = event.altKey
+        && !event.ctrlKey
+        && !event.metaKey
+        && !event.shiftKey;
+    const metaOnly = event.metaKey
+        && !event.altKey
+        && !event.ctrlKey
+        && !event.shiftKey;
+    const key = String(event.key || '');
+    const code = String(event.code || '');
+    if (altOnly && key === 'ArrowLeft'
+        || metaOnly && (key === '[' || code === 'BracketLeft')) {
+        return 'back';
+    }
+    if (altOnly && key === 'ArrowRight'
+        || metaOnly && (key === ']' || code === 'BracketRight')) {
+        return 'forward';
+    }
+    return false;
+}
+
+const LANDMARK_FILTER_FIGURE = 'figure';
+const LANDMARK_FILTER_NOTE = 'note';
+
+function consumeDocumentSearchShortcut(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation?.();
+}
+
+function isDocumentSearchOpenShortcut(event) {
+    return isModifiedKey(event, 'f') && !event.shiftKey;
+}
+
+function isDocumentSearchNextShortcut(event) {
+    return (event.key === 'F3' && !event.shiftKey)
+        || isModifiedKey(event, 'g') && !event.shiftKey;
+}
+
+function isDocumentSearchPreviousShortcut(event) {
+    return (event.key === 'F3' && event.shiftKey)
+        || isModifiedKey(event, 'g') && event.shiftKey;
+}
+
+function isModifiedKey(event, key) {
+    const eventKey = String(event.key || '').toLowerCase();
+    const code = String(event.code || '').toLowerCase();
+    return (eventKey === key || code === `key${key}`)
+        && (event.metaKey || event.ctrlKey)
+        && !event.altKey;
+}

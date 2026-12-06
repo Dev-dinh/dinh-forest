@@ -1,0 +1,7174 @@
+import { unzipSync } from 'fflate';
+import {
+    CONVERSION_PROVIDER_MISTRAL,
+    CONVERSION_PROVIDER_MKTERO,
+    migrateLegacyConversionPreferences,
+    observeConversionProfile,
+} from './config/conversion-preferences.js';
+import {
+    getMinerUCacheEnabled,
+    getMinerUApiKey,
+    getMinerUEndpoint,
+    getMinerULocalApiBase,
+    getMinerULocalApiKey,
+    getConversionProvider,
+    getMistralApiKey,
+    MINERU_ENDPOINT_LOCAL,
+    getZoteroLocale,
+    openMinerUPreferences,
+    registerMinerUPreferencesPane,
+} from './config/mineru-preferences.js';
+import {
+    createMarkdownCacheKey,
+    createMinerUCacheKey,
+    createZoteroMarkdownCache,
+} from './cache/markdown-cache.js';
+import { createMarkdownReadinessController } from './cache/markdown-readiness-controller.js';
+import { resolveMarkdownReadinessIdentity } from './cache/markdown-readiness-index.js';
+import {
+    createCitationCacheKey,
+    createZoteroCitationGraphCache,
+} from './cache/citation-graph-cache.js';
+import {
+    createZoteroPaperReferencesCache,
+} from './cache/paper-references-cache.js';
+import { observeLocalCacheCleared, publishCacheCleanupStatus,
+    registerCacheCleanupStatusProvider } from './cache/cache-events.js';
+import { createZoteroCacheLifecycle } from './platform/zotero-cache-lifecycle.js';
+import {
+    createZoteroPDFTextIndexCache,
+} from './cache/pdf-text-index-cache.js';
+import {
+    createMinerUResultKey,
+    createZoteroMinerUResultStore,
+} from './cache/mineru-result-store.js';
+import {
+    createZoteroMarkdownAnnotationStore,
+} from './cache/markdown-annotation-store.js';
+import {
+    createZoteroMarkdownReadingPositionStore,
+} from './cache/markdown-reading-position-store.js';
+import {
+    AI_TARGET_LANGUAGES,
+    getAISettings,
+    isSupportedAITargetLanguage,
+    observeAITargetLanguage,
+} from './config/ai-preferences.js';
+import {
+    attachAIReasoningCatalogHost,
+    createAIReasoningCatalogStore,
+} from './config/ai-reasoning-catalog.js';
+import { CitationGraph } from './citations/citation-graph.js';
+import { extractCitationContexts } from './citations/citation-context-extractor.js';
+import { extractCitationIdentifiers } from './citations/citation-identifiers.js';
+import { OpenAlexClient } from './citations/openalex-client.js';
+import { OpenCitationsClient } from './citations/open-citations-client.js';
+import { CrossrefClient } from './citations/crossref-client.js';
+import {
+    SemanticScholarClient,
+} from './citations/semantic-scholar-client.js';
+import { ScopusClient, readScopusApiKey } from './citations/scopus-client.js';
+import {
+    PdfReferencesProvider,
+    extractReferencesFromMarkdown,
+} from './citations/pdf-references-provider.js';
+import { createProviderRateLimiters } from './citations/rate-limiter.js';
+import { createPaperReferencesService } from './citations/paper-references-service.js';
+import { createOpenAccessResolver } from './citations/open-access-resolver.js';
+import { AISDKGateway } from './ai/ai-sdk-gateway.js';
+import {
+    MarkdownTranslationService,
+} from './ai/markdown-translation-service.js';
+import {
+    TranslationRequestTracker,
+} from './ai/translation-request-tracker.js';
+import { MarkdownDocumentService } from './core/markdown-document-service.js';
+import { createZoteroMinerUImportIndex } from './cache/mineru-import-index.js';
+import { createImportedMinerUReadiness } from './cache/imported-mineru-readiness.js';
+import { LLM_CACHE_LIMITS, LLMCacheError } from './mineru/llm-cache-bundle.js';
+import { createZoteroLLMCacheSource } from './platform/zotero-llm-cache-source.js';
+import { ImportedMinerUDocumentExtractor } from './extractors/imported-mineru-extractor.js';
+import { MinerUCacheImportService } from './core/mineru-cache-import.js';
+import { resolvePDFCandidates } from './ui/pdf-item-targets.js';
+import { ConversionProviderRouter } from './core/conversion-provider.js';
+import { createPDFPageLimitGuard } from './core/pdf-page-limit.js';
+import { MkteroConversionClient } from './mktero/mktero-conversion-client.js';
+import { SharedMkteroConversion } from './mktero/shared-conversion.js';
+import { createHostedConversionScope } from './mktero/conversion-scope.js';
+import { getMkteroConversionQuota } from './account/account-client.js';
+import { notifyConversionQuotaChanged } from './account/conversion-quota.js';
+import {
+    MkteroDocumentExtractor,
+    MkteroSignInRequiredError,
+} from './extractors/mktero-extractor.js';
+import {
+    clearAccountSession,
+    getAccountApiBase,
+    getAccountSession,
+    getAccountSessionEpoch,
+    isAccountSignedIn,
+    observeAccountSession,
+} from './config/account-preferences.js';
+import {
+    ensureAccountAccessToken as ensureMkteroAccessToken,
+    startAccountClientHeartbeat,
+    startReadingActivityReporter,
+} from './account/account-session.js';
+import {
+    createReadingActivityCounter,
+    shouldReportReadingActivity,
+} from './account/reading-activity.js';
+import { createConversionActivity } from './core/conversion-activity.js';
+import { createConversionBatch } from './core/conversion-batch.js';
+import {
+    createDocumentExportBatch,
+    documentExportRowMessage,
+    mergeDocumentExportOverwrite,
+    selectDocumentExportConfirmations,
+    selectDocumentExportGroups,
+    summarizeDocumentExportBatch,
+    supportsExportAction,
+} from './core/document-export-batch.js';
+import { createConversionRunRegistry } from './core/conversion-runs.js';
+import {
+    collectMatchedAnnotationRanges,
+    createMarkdownRevisionSessionRegistry,
+    isInvalidMarkdownRevisionError,
+    snapshotStoredMarkdownRevision,
+} from './core/markdown-revision-session.js';
+import { selectionRevealChanges } from './core/markdown-selection-reveal.js';
+import {
+    revealPdfSelectionAsMarkdown,
+} from './ui/pdf-selection-markdown.js';
+import {
+    createSavedMarkdownOpenResolver,
+} from './core/saved-markdown-open-resolver.js';
+import {
+    MINERU_COMPATIBLE_CACHE_PROFILE_IDS,
+    MINERU_LOCAL_PARSER_PROFILE_ID,
+    MINERU_LOCAL_PREVIOUS_PARSER_PROFILE_IDS,
+    MINERU_LOCAL_REQUEST_PROFILE_ID,
+    MINERU_PARSER_PROFILE_ID,
+    MINERU_PREVIOUS_PARSER_PROFILE_IDS,
+    MINERU_REQUEST_PROFILE_ID,
+} from './mineru/parser-profile.js';
+import {
+    MISTRAL_COMPATIBLE_CACHE_PROFILE_IDS,
+    MISTRAL_PARSER_PROFILE_ID,
+} from './mistral/parser-profile.js';
+import {
+    createZoteroBlobFactory,
+    createZoteroSavedMarkdownStore,
+} from './platform/zotero-saved-markdown-store.js';
+import {
+    getObsidianVaultPath,
+    setObsidianVaultPath,
+} from './config/obsidian-preferences.js';
+import { DEFAULT_OBSIDIAN_SUBDIRECTORY } from './markdown/obsidian-note.js';
+import {
+    createZoteroMarkdownExporter,
+} from './platform/zotero-markdown-exporter.js';
+import {
+    createZoteroObsidianExporter,
+} from './platform/zotero-obsidian-exporter.js';
+import {
+    detectBookFetchers,
+    detectActionsTagsRules,
+    triggerActionsTagsRule,
+    triggerLGFetcher,
+    triggerZLibrary,
+    triggerZoteroFindFullText,
+} from './platform/zotero-book-fetchers.js';
+import {
+    listZoteroCollections,
+    saveGraphNodesToSubcollection,
+} from './platform/zotero-collection-saver.js';
+import {
+    createWorkspaceMarkdownSummary,
+    createZoteroWorkspaceStore,
+    serializeWorkspaceJSON,
+} from './cache/citation-graph-workspace-store.js';
+import { createZoteroSDTSource } from './platform/zotero-sdt-source.js';
+import {
+    convertSDTDOMToMarkdown,
+    convertSDTToMarkdown,
+} from './markdown/sdt-markdown.js';
+import {
+    createZoteroEpubExporter,
+} from './platform/zotero-epub-exporter.js';
+import {
+    createZoteroEpubRenderers,
+} from './platform/zotero-epub-renderers.js';
+import {
+    createZoteroMarkdownRevisionStore,
+} from './platform/zotero-markdown-revision-store.js';
+import {
+    resolveZoteroSavedMarkdownSourceItem,
+} from './platform/zotero-saved-markdown-source.js';
+import {
+    createEmptyAnnotationOverlay,
+    MarkdownAnnotationOverlay,
+} from './core/markdown-annotation-overlay.js';
+import {
+    isLocalMarkdownAnnotationID,
+    MarkdownLocalAnnotations,
+} from './core/markdown-local-annotations.js';
+import { PDFAnnotationGroups } from './core/pdf-annotation-groups.js';
+import {
+    createEvidenceSnippet,
+    formatEvidenceMarkdown,
+} from './markdown/markdown-evidence.js';
+import { zoteroNoteMarkdownHTML } from './markdown/zotero-note-clipboard.js';
+import {
+    selectExportMarkdown,
+    selectExportMarkdownLanguage,
+} from './markdown/export-markdown-selector.js';
+import {
+    resolveMarkdownReadingPosition,
+} from './markdown/markdown-outline.js';
+import {
+    CONVERSION_PROGRESS,
+    normalizeConversionProgress,
+} from './core/conversion-progress.js';
+import {
+    MinerUConfigurationError,
+    MinerUDocumentExtractor,
+} from './extractors/mineru-extractor.js';
+import {
+    MistralConfigurationError,
+    MistralDocumentExtractor,
+} from './extractors/mistral-extractor.js';
+import { ZoteroAnnotationExtractor } from './extractors/zotero-annotation-extractor.js';
+import {
+    ZOTERO_SDT_PARSER_PROFILE_ID,
+    ZoteroDocumentExtractor,
+    ZoteroSDTExtractor,
+} from './extractors/zotero-extractor.js';
+import {
+    createLocalOnnxOcrClient,
+    readLocalOcrSettings,
+} from './pdf/local-onnx-ocr-client.js';
+import { MinerUClient } from './mineru/mineru-client.js';
+import { MinerUConversion } from './mineru/mineru-conversion.js';
+import { MinerULocalClient } from './mineru/local-client.js';
+import { MinerULocalConversion, prepareLocalMinerUResult } from './mineru/local-conversion.js';
+import { createMinerUConversionFacade } from './mineru/conversion-facade.js';
+import { LEGACY_FIGURE_PROFILES } from './figures/legacy-figure-profiles.js';
+import { createMinerUFigureInput, prepareMinerUResult } from './mineru/document/prepare.js';
+import { decodeMistralResult, prepareMistralResult } from './mistral/mistral-result.js';
+import { FigureRestorationService } from './figures/figure-restoration-service.js';
+import { FigureLabelRecoveryService } from './figures/figure-label-recovery.js';
+import { FigureReadingOrderService } from './figures/figure-reading-order.js';
+import { finalizeRestoredDocument } from './figures/figure-finalization.js';
+import { createProgressiveFigureRunner } from './figures/figure-progressive-runner.js';
+import { createPDFFigureRegionRenderer } from './pdf/pdfjs-figure-region.js';
+import { createWorkerFigureRegionRenderer } from './figures/figure-render-worker-client.js';
+import { createZoteroFigureCanvasEnvironment } from './platform/zotero-figure-canvas.js';
+import { MistralClient } from './mistral/mistral-client.js';
+import { MistralConversion } from './mistral/mistral-conversion.js';
+import {
+    createZoteroMinerUPendingTaskStore,
+} from './mineru/pending-task-store.js';
+import { createRuntimeAbortController } from './platform/abort-controller.js';
+import {
+    createWindowFetch,
+    createWindowTimers,
+    liveZoteroWindow,
+} from './platform/zotero-window.js';
+import {
+    createZoteroConversionProgress,
+    installZoteroConversionProgressButton,
+    resolveAbandonedExportProgressStatus,
+    signalProgressAlreadyRunning,
+} from './platform/zotero-conversion-progress.js';
+import {
+    createZoteroAnnotationActions,
+    createZoteroPDFTextLocator,
+} from './platform/zotero-annotation-actions.js';
+import { PDFAnnotationLocator } from './pdf/pdf-annotation-locator.js';
+import { createZoteroNotes } from './platform/zotero-notes.js';
+import {
+    NOTE_ANNOTATION_NOT_IN_PDF,
+    NOTE_SELECTION_NOT_LOCATED,
+    noteBridgeError,
+    selectionPartsToNoteAnnotations,
+} from './core/zotero-note-bridge.js';
+import { isSavedMarkdownNote } from './core/saved-markdown-note-format.js';
+import {
+    PDFIndexOperationTracker,
+} from './pdf/pdf-index-operation-tracker.js';
+import { createPDFJSTextEngine } from './pdf/pdfjs-text-engine.js';
+import { createPDFPageCropRenderer } from './pdf/pdfjs-page-crop.js';
+import { createZoteroSourcePeekRenderer } from './platform/zotero-source-peek.js';
+import { sha256Hex } from './core/sha256.js';
+import {
+    createZoteroPDFFileLoader,
+    createZoteroTextMeasurer,
+} from './platform/zotero-pdf-index-adapters.js';
+import {
+    createZoteroActionsTagsBridge,
+} from './platform/zotero-actions-tags.js';
+import {
+    createZoteroMarkdownReadinessStore,
+} from './platform/zotero-markdown-readiness-store.js';
+import {
+    createZoteroSourceNavigation,
+    normalizedBBoxToPDFRect,
+    readerPageViewport,
+} from './platform/zotero-source-navigation.js';
+import {
+    refreshMarkdownReadinessColumn,
+    registerMarkdownReadinessColumn,
+} from './ui/markdown-readiness-column.js';
+import { createDiagnosticLog } from './diagnostics/diagnostic-log.js';
+import { MKTERO_NEW_ISSUE_URL } from './config/runtime-config.js';
+import {
+    buildDiagnosticReport,
+    DIAGNOSTIC_SOURCES,
+    diagnosticReportFileName,
+    serializeDiagnosticReport,
+    summarizeDiagnosticReport,
+} from './diagnostics/diagnostic-report.js';
+import { createZoteroClipboard } from './platform/zotero-clipboard.js';
+import { saveDiagnosticText } from './platform/zotero-diagnostic-export.js';
+import {
+    registerDiagnosticMenuItem,
+    selectedDiagnosticItemID,
+} from './platform/zotero-diagnostic-entry.js';
+import { readDiagnosticEnvironment } from './platform/zotero-diagnostic-snapshot.js';
+import {
+    closeDiagnosticReportDialogs,
+    openDiagnosticReportDialog,
+} from './ui/diagnostic-report-dialog.js';
+import {
+    createZoteroEvidenceReference,
+} from './platform/zotero-evidence-reference.js';
+import {
+    createZoteroCitationLibrary,
+    findCitationPaperPDFAttachment,
+} from './platform/zotero-citation-library.js';
+import {
+    getAutoFindFullText,
+    getCitationProviderSettings,
+    getCustomActionsTagsRule,
+} from './config/citation-preferences.js';
+import { createZoteroReferenceLibrary } from './platform/zotero-reference-library.js';
+import {
+    createReferenceImportService,
+    createReferenceServiceActions,
+} from './core/reference-import-service.js';
+import {
+    registerZoteroAnnotationObserver,
+} from './platform/zotero-annotation-observer.js';
+import {
+    createLocalization,
+    translateEnglish,
+} from './i18n/localization.js';
+import {
+    MARKDOWN_REVISION_WARNINGS,
+    localizeConversionError,
+    localizeConversionResult,
+} from './ui/provider-neutral-copy.js';
+import {
+    registerCollectionContextMenu,
+    registerItemContextMenu,
+} from './ui/item-context-menu.js';
+import { registerReaderToolbar } from './ui/reader-toolbar.js';
+import { LENIN_ICON_DATA_URI } from './icons/lenin-icon.js';
+import {
+    MARKDOWN_TAB_CLOSE_REASONS,
+    MarkdownTabPresenter,
+} from './ui/markdown-tab-presenter.js';
+import {
+    CitationGraphModalPresenter,
+} from './ui/citation-graph-modal-presenter.js';
+import {
+    CitationGraphTabPresenter,
+} from './ui/citation-graph-tab-presenter.js';
+import {
+    createAnnotationOverlayRefresher,
+} from './ui/annotation-overlay-refresher.js';
+import { conversionStageDetail } from './ui/markdown-loading-state.js';
+import { applyProgressiveFigureUpdate } from './ui/figure-restoration-progress.js';
+import {
+    createConversionFailureChanges,
+    createConversionLoadingChanges,
+    createConversionProgressChanges,
+    createConversionReadyChanges,
+    createEmptyTranslationState,
+    createTranslationLoadingChanges,
+    snapshotReadyResult,
+} from './ui/markdown-tab-state.js';
+
+// Conversions whose OCR is done and only local figure stitching remains must
+// keep running after the reader tab is closed, so the next open is instant.
+const backgroundFigureRestorations = new Set();
+const conversionFailures = new Map();
+const batchItemWatchers = new Map();
+const backgroundContinuations = new Map();
+const OBSIDIAN_EXPORT_QUEUE_ID = 'dinhtree-obsidian-export';
+// Markdown, EPUB, and snapshot batches share one queue and one controller: they
+// all write from the same cached Markdown, so running two at once would race on
+// the same documents for no benefit.
+const DOCUMENT_EXPORT_QUEUE_ID = 'dinhtree-document-export';
+const OBSIDIAN_ITEM_KEY = /^[A-Z0-9]{8}$/;
+// A document counts as deeply read once the furthest saved position reaches this
+// share of the Markdown. Half is a reading-depth proxy, not a completion claim:
+// the figure feeds the funnel's "did anyone actually read this" column, and a
+// stricter threshold would leave it empty for papers that legitimately end before
+// the last block (appendix, references).
+const READING_ACTIVITY_DEEP_READ_RATIO = 0.5;
+// Obsidian keeps its own wording so its progress window still says "note" and
+// "Obsidian" instead of the generic document-export copy.
+const OBSIDIAN_EXPORT_LABELS = Object.freeze({
+    summary: Object.freeze({
+        exported: 'obsidianBatch.exported',
+        notExported: 'obsidianBatch.notExported',
+    }),
+    rows: Object.freeze({
+        exported: 'obsidianBatch.rowExported',
+        notReady: 'obsidianBatch.rowNotReady',
+        preparing: 'obsidianBatch.rowPreparing',
+        conflict: 'obsidianBatch.rowConflict',
+        failed: 'obsidianBatch.rowFailed',
+    }),
+});
+const DOCUMENT_EXPORT_LABELS = Object.freeze({
+    summary: Object.freeze({
+        exported: 'exportBatch.exported',
+        notExported: 'exportBatch.notExported',
+    }),
+    rows: Object.freeze({
+        exported: 'exportBatch.rowExported',
+        notReady: 'exportBatch.rowNotReady',
+        preparing: 'exportBatch.rowPreparing',
+        conflict: 'exportBatch.rowConflict',
+        failed: 'exportBatch.rowFailed',
+    }),
+});
+// The success row says what was written, so a mixed-up menu choice is visible
+// in the progress window.
+const EXPORTED_ROW_LABEL_KEYS = Object.freeze({
+    snapshot: 'exportBatch.snapshotRowExported',
+    markdown: 'exportBatch.markdownRowExported',
+    epub: 'exportBatch.epubRowExported',
+});
+// The export actions the item and collection menus offer, in menu order.
+const EXPORT_ACTIONS = Object.freeze([
+    'snapshot',
+    'markdown',
+    'obsidian',
+    'epub',
+]);
+const progressButtonDisposers = new Map();
+const obsidianExportButtonDisposers = new Map();
+const documentExportButtonDisposers = new Map();
+const cancelledPreparations = new Set();
+let obsidianExportController = null;
+let obsidianExportRowsOpened = false;
+let obsidianExportStatus = '';
+let obsidianExportStatusOverwritten = false;
+let documentExportController = null;
+let documentExportRowsOpened = false;
+let documentExportStatus = '';
+let documentExportStatusOverwritten = false;
+
+const runtime = {
+    id: null,
+    service: null,
+    sdtService: null,
+    sharedConversion: null,
+    hostedConversionScope: null,
+    presenter: null,
+    citationPresenter: null,
+    citationGraph: null,
+    citationLibrary: null,
+    citationCache: null,
+    referenceLibrary: null,
+    referenceImportService: null,
+    paperReferencesCache: null,
+    paperReferencesService: null,
+    cache: null,
+    cacheLifecycle: null,
+    readiness: null,
+    readinessColumn: null,
+    disposeConversionProfileObserver: null,
+    translationService: null,
+    revisionStore: null,
+    readingPositions: null,
+    revisionSessions: null,
+    pdfTextIndexCache: null,
+    pdfAnnotationLocator: null,
+    sourcePeekRenderer: null,
+    figureRegionRenderer: null,
+    savedMarkdownStore: null,
+    savedMarkdownResolver: null,
+    markdownExporter: null,
+    obsidianExporter: null,
+    sdtSource: null,
+    sdtExports: new Map(),
+    sdtReaderRuns: new Map(),
+    epubExporter: null,
+    extractor: null,
+    importedExtractor: null,
+    importService: null,
+    importIndex: null,
+    importReadiness: null,
+    obsidianExportProgress: null,
+    documentExportProgress: null,
+    rootURI: null,
+    preferencePaneID: null,
+    localization: null,
+    annotationActions: null,
+    actionsTags: null,
+    sourceNavigation: null,
+    clipboard: null,
+    diagnosticLog: null,
+    diagnosticMenus: new Map(),
+    evidenceReference: null,
+    disposeAnnotationObserver: null,
+    disposeReferenceObserver: null,
+    disposeCacheObserver: null,
+    disposeCacheCleanupStatus: null,
+    disposeAITargetLanguageObserver: null,
+    disposeClientHeartbeat: null,
+    // The daily reading totals sent to the Mktero service. Both fields are null
+    // unless an account is signed in AND the hosted converter is the selected
+    // provider, and they are torn down again when either stops being true.
+    readingActivity: null,
+    readingActivityReporter: null,
+    readingActivityEpoch: '',
+    disposeReadingActivityProviderObserver: null,
+    disposeReadingActivityAccountObserver: null,
+    annotationOverlayRefresher: null,
+    localAnnotations: null,
+    annotationGroups: null,
+    disposeToolbar: null,
+    pendingSelectionReveals: new Map(),
+    contextMenus: new Map(),
+    translationRequests: null,
+    pdfIndexOperations: new PDFIndexOperationTracker(),
+    conversionActivity: null,
+    conversionRuns: null,
+    conversionBatch: null,
+    conversionProgress: null,
+};
+
+globalThis.install = async function install() {};
+
+globalThis.startup = async function startup({ id, rootURI }) {
+    runtime.id = id;
+    runtime.rootURI = rootURI;
+    runtime.diagnosticLog = createDiagnosticLog();
+    migrateLegacyConversionPreferences(Zotero);
+    const localization = createLocalization({
+        zoteroLocale: getZoteroLocale(
+            Zotero,
+            typeof Services === 'undefined' ? null : Services
+        ),
+    });
+    runtime.localization = localization;
+    runtime.actionsTags = createZoteroActionsTagsBridge({
+        zotero: Zotero,
+        onError: error => logMkteroError(error),
+    });
+    runtime.sourceNavigation = createZoteroSourceNavigation(Zotero);
+    runtime.clipboard = createZoteroClipboard(
+        typeof Components === 'undefined' ? null : Components,
+        { onRichWriteError: error => logMkteroError(error) }
+    );
+    runtime.evidenceReference = createZoteroEvidenceReference(
+        Zotero,
+        runtimeTranslate
+    );
+    runtime.presenter = new MarkdownTabPresenter({
+        zotero: Zotero,
+        rootURI,
+        localization,
+    });
+    runtime.markdownExporter = createZoteroMarkdownExporter({
+        createFilePicker: createZoteroFilePicker,
+        ioUtils: IOUtils,
+        pathUtils: PathUtils,
+        createID: createMarkdownExportID,
+        translate: runtimeTranslate,
+        isWindows: mkteroIsWindows(),
+        getVaultPath: () => getObsidianVaultPath(Zotero),
+        getSubdirectory: () => DEFAULT_OBSIDIAN_SUBDIRECTORY,
+    });
+    runtime.obsidianExporter = createZoteroObsidianExporter({
+        createFilePicker: createZoteroFilePicker,
+        ioUtils: IOUtils,
+        pathUtils: PathUtils,
+        createID: createMarkdownExportID,
+        translate: runtimeTranslate,
+        isWindows: mkteroIsWindows(),
+        getVaultPath: () => getObsidianVaultPath(Zotero),
+        setVaultPath: value => setObsidianVaultPath(Zotero, value),
+        getSubdirectory: () => DEFAULT_OBSIDIAN_SUBDIRECTORY,
+        getProfilePath: () => Zotero.Profile?.dir,
+        confirmOverwrite: ({ ownerWindow, path }) => (
+            confirmObsidianOverwrite(ownerWindow, path)
+        ),
+    });
+    runtime.sdtSource = createZoteroSDTSource({
+        zoteroVersion: Zotero.version,
+    });
+    const presenter = runtime.presenter;
+    await Zotero.uiReadyPromise;
+    if (runtime.presenter !== presenter) return;
+
+    const epubRenderers = createZoteroEpubRenderers(Zotero);
+    runtime.epubExporter = createZoteroEpubExporter({
+        createFilePicker: createZoteroFilePicker,
+        ioUtils: IOUtils,
+        pathUtils: PathUtils,
+        createID: createMarkdownExportID,
+        translate: runtimeTranslate,
+        isWindows: mkteroIsWindows(),
+        ...epubRenderers,
+    });
+
+    const cache = createZoteroMarkdownCache({
+        zotero: Zotero,
+        ioUtils: IOUtils,
+        pathUtils: PathUtils,
+    });
+    runtime.cache = cache;
+    const rememberPDF = (...args) => runtime.cacheLifecycle?.rememberPDF(...args);
+    runtime.conversionActivity = createConversionActivity();
+    const readinessReady = initializeMarkdownReadiness(cache, id, rootURI);
+    initializeCitationGraph(localization);
+    initializeReferenceImport();
+    runtime.translationService = new MarkdownTranslationService({
+        aiGateway: new AISDKGateway({
+            createAbortController: createZoteroAbortController,
+            runtimeWindow: () => liveZoteroWindow(),
+            onDebug: message => debugMktero(message),
+        }),
+        cache,
+        getSettings: () => getAISettings(Zotero),
+        onCacheError: error => logMkteroError(error),
+    });
+    runtime.translationRequests = new TranslationRequestTracker({
+        createAbortController: createZoteroAbortController,
+    });
+    runtime.revisionStore = createZoteroMarkdownRevisionStore({
+        zotero: Zotero,
+        ioUtils: IOUtils,
+        pathUtils: PathUtils,
+    });
+    runtime.readingPositions = createZoteroMarkdownReadingPositionStore({
+        zotero: Zotero,
+        ioUtils: IOUtils,
+        pathUtils: PathUtils,
+    });
+    runtime.revisionSessions = createMarkdownRevisionSessionRegistry();
+    const pdfTextIndexCache = createZoteroPDFTextIndexCache({
+        zotero: Zotero,
+        ioUtils: IOUtils,
+        pathUtils: PathUtils,
+    });
+    runtime.pdfTextIndexCache = pdfTextIndexCache;
+    const mineruResultStore = createZoteroMinerUResultStore({
+        zotero: Zotero,
+        ioUtils: IOUtils,
+        pathUtils: PathUtils,
+    });
+    const readerTextLocator = createZoteroPDFTextLocator(Zotero);
+    const loadPDFFile = createZoteroPDFFileLoader(
+        Zotero,
+        path => IOUtils.read(path)
+    );
+    const pdfTextEngine = createPDFJSTextEngine({
+        workerSrc: `${rootURI}pdf.worker.mjs`,
+        cMapUrl: `${rootURI}pdfjs/cmaps/`,
+        standardFontDataUrl: `${rootURI}pdfjs/standard_fonts/`,
+        wasmUrl: `${rootURI}pdfjs/wasm/`,
+    });
+    const pdfAnnotationLocator = new PDFAnnotationLocator({
+        engine: pdfTextEngine,
+        cache: pdfTextIndexCache,
+        createAbortController: createZoteroAbortController,
+        createSourceHash: fileData => sha256Hex(fileData),
+        loadFile: loadPDFFile,
+        measureText: createZoteroTextMeasurer(Zotero),
+        readerLocator: readerTextLocator,
+        onError: error => logMkteroError(error),
+    });
+    runtime.pdfAnnotationLocator = pdfAnnotationLocator;
+    runtime.sourcePeekRenderer = createZoteroSourcePeekRenderer({
+        zotero: Zotero,
+        cropRenderer: createPDFPageCropRenderer({
+            loadFile: loadPDFFile,
+            workerSrc: `${rootURI}pdf.worker.mjs`,
+            cMapUrl: `${rootURI}pdfjs/cmaps/`,
+            standardFontDataUrl: `${rootURI}pdfjs/standard_fonts/`,
+            wasmUrl: `${rootURI}pdfjs/wasm/`,
+        }),
+    });
+    runtime.annotationActions = createZoteroAnnotationActions(Zotero, {
+        locateText: (itemID, text, options) => (
+            pdfAnnotationLocator.locate(itemID, text, options)
+        ),
+    });
+    if (Zotero.Attachments && Zotero.Item) {
+        runtime.savedMarkdownStore = createZoteroSavedMarkdownStore({
+            zotero: Zotero,
+            readFile: path => IOUtils.read(path),
+            writeTemporaryFile: writeZoteroTemporaryFile,
+            createBlob: createZoteroBlobFactory({
+                zotero: Zotero,
+                services: typeof Services === 'undefined' ? null : Services,
+            }),
+            preparingNoteText: runtimeTranslate('viewer.snapshotPreparing'),
+            translate: runtimeTranslate,
+            now: () => new Date().toISOString(),
+        });
+        runtime.savedMarkdownResolver = createSavedMarkdownOpenResolver({
+            store: runtime.savedMarkdownStore,
+            cache,
+            parserProfiles: [
+                ZOTERO_SDT_PARSER_PROFILE_ID,
+                MINERU_PARSER_PROFILE_ID,
+                MINERU_LOCAL_PARSER_PROFILE_ID,
+                MISTRAL_PARSER_PROFILE_ID,
+            ],
+            resolveSourceItem: manifest => (
+                resolveZoteroSavedMarkdownSourceItem(Zotero, manifest)
+            ),
+            onCacheError: error => logMkteroError(error),
+        });
+    }
+    const annotationOverlay = new MarkdownAnnotationOverlay({
+        extractor: new ZoteroAnnotationExtractor(Zotero),
+        locateTextQuote: (itemID, annotation) => (
+            pdfAnnotationLocator.locateTextQuote(
+                itemID,
+                annotation.text,
+                {
+                    pdfPageIndexHint: annotation.pageIndex,
+                    sortIndex: annotation.sortIndex,
+                }
+            )
+        ),
+        onError: error => logMkteroError(error),
+    });
+    // The page parts of a cross-page highlight, kept beside (not inside) the
+    // local annotation files so an older Mktero reading those is unaffected.
+    const annotationGroupStore = createZoteroMarkdownAnnotationStore({
+        zotero: Zotero, ioUtils: IOUtils, pathUtils: PathUtils, directory: 'groups-v1',
+    });
+    const annotationStore = createZoteroMarkdownAnnotationStore({
+        zotero: Zotero, ioUtils: IOUtils, pathUtils: PathUtils,
+    });
+    const annotationGroups = new PDFAnnotationGroups({
+        store: annotationGroupStore,
+        onError: error => logMkteroError(error),
+    });
+    runtime.annotationGroups = annotationGroups;
+    const localAnnotations = new MarkdownLocalAnnotations({
+        store: annotationStore,
+        createPDFAnnotation: (itemID, draft, context) => (
+            runtime.annotationActions.createFromText(itemID, draft, context)
+        ),
+        deletePDFAnnotation: (itemID, annotationID) => (
+            runtime.annotationActions.deleteAnnotation(itemID, annotationID)
+        ),
+        updatePDFAnnotationComment: (itemID, annotationID, comment) => (
+            runtime.annotationActions.updateComment(
+                itemID,
+                annotationID,
+                comment
+            )
+        ),
+        changePDFAnnotationColor: (itemID, annotationID, color) => (
+            runtime.annotationActions.changeColor(itemID, annotationID, color)
+        ),
+        onPDFAnnotationGroup: (itemID, annotationIDs) => (
+            annotationGroups.record(itemID, annotationIDs)
+        ),
+        onPDFAnnotationsDeleted: (itemID, annotationIDs) => (
+            annotationGroups.forget(itemID, annotationIDs)
+        ),
+        onSynchronizationChange: itemID => (
+            runtime.annotationOverlayRefresher?.refresh([itemID])
+        ),
+        onError: error => logMkteroError(error),
+    });
+    runtime.localAnnotations = localAnnotations;
+    runtime.zoteroNotes = createZoteroNotes(Zotero, {
+        // A snapshot note is Mktero's, not the reader's: it is not listed and
+        // never receives "Add to Note".
+        isSnapshotNote: item => (
+            runtime.savedMarkdownStore?.isSavedMarkdownNote?.(item)
+            ?? isSavedMarkdownNote(item?.getNote?.() || '')
+        ),
+        // The hosted note editor cannot see text/html Mktero just copied.
+        readClipboardHTML: () => {
+            try {
+                return runtime.clipboard?.readHTML?.() || '';
+            }
+            catch (error) {
+                logMkteroError(error);
+                return '';
+            }
+        },
+    });
+    const pendingTasks = createZoteroMinerUPendingTaskStore({
+        zotero: Zotero,
+        ioUtils: IOUtils,
+        pathUtils: PathUtils,
+    });
+    const figureCanvasEnvironment = createZoteroFigureCanvasEnvironment(Zotero);
+    const figureFallbackRenderer = createPDFFigureRegionRenderer({
+        createCanvas: figureCanvasEnvironment.createCanvas,
+        encodePNG: figureCanvasEnvironment.encodePNG,
+        decodeImage: figureCanvasEnvironment.decodeImage,
+        createAbortController: createZoteroAbortController,
+        workerSrc: `${rootURI}pdf.worker.mjs`,
+        cMapUrl: `${rootURI}pdfjs/cmaps/`,
+        standardFontDataUrl: `${rootURI}pdfjs/standard_fonts/`,
+        wasmUrl: `${rootURI}pdfjs/wasm/`,
+        readBinaryAsset: (kind, filename) => readFigureBinaryAsset(rootURI, kind, filename),
+    });
+    const figureRegionRenderer = createWorkerFigureRegionRenderer({
+        loadWorkerSource: () => loadFigureWorkerSource(rootURI).catch(error => {
+            debugMktero(`Mktero: figure worker unavailable, using main-thread rendering (${error.message})`);
+            throw error;
+        }),
+        createWorker: url => new (mainWindowWorker())(url),
+        createObjectURL: url => Zotero.getMainWindow().URL.createObjectURL(url),
+        revokeObjectURL: url => Zotero.getMainWindow().URL.revokeObjectURL(url),
+        loadPdfAssets: () => loadFigurePDFAssets(rootURI).then(assets => {
+            debugMktero(`Mktero: figure PDF assets loaded (${assets.size})`);
+            return assets;
+        }).catch(error => {
+            debugMktero(`Mktero: figure PDF assets unavailable (${error.message}); non-embedded fonts may render incorrectly`);
+            throw error;
+        }),
+        rendererOptions: {
+            cMapUrl: `${rootURI}pdfjs/cmaps/`,
+            standardFontDataUrl: `${rootURI}pdfjs/standard_fonts/`,
+            wasmUrl: `${rootURI}pdfjs/wasm/`,
+        },
+        fallback: {
+            open: (fileData, options) => figureFallbackRenderer.open(fileData, {
+                ...options, ...figureCanvasEnvironment,
+            }),
+        },
+        createAbortController: createZoteroAbortController,
+    });
+    runtime.figureRegionRenderer = figureRegionRenderer;
+    runtime.figureFallbackRenderer = figureFallbackRenderer;
+    const figureRestoration = new FigureRestorationService({
+        openPDF: (fileData, options) => figureRegionRenderer.open(fileData, options),
+        hash: sha256Hex,
+        createAbortController: createZoteroAbortController,
+    });
+    const figureLabelRecovery = new FigureLabelRecoveryService({
+        openPDF: (fileData, options) => figureRegionRenderer.open(fileData, options),
+        hash: sha256Hex,
+        createAbortController: createZoteroAbortController,
+    });
+    const figureReadingOrder = new FigureReadingOrderService({
+        openPDF: (fileData, options) => figureRegionRenderer.open(fileData, options),
+        hash: sha256Hex,
+        createAbortController: createZoteroAbortController,
+    });
+    const recoverFigures = async (result, context) => figureReadingOrder.recover(
+        await figureLabelRecovery.recover(result, context), context
+    );
+    // The PDF's own text index gives the MinerU document its real lines and
+    // fonts. It is the annotation locator's index, so it is built once per
+    // PDF; when it cannot be built the document keeps block geometry.
+    const readPDFText = async context => {
+        if (!context?.fileData || !runtime.pdfAnnotationLocator?.indexFileData) {
+            return { pages: [], linkAnnotationsComplete: false };
+        }
+        try {
+            return await runtime.pdfAnnotationLocator.indexFileData(context.fileData, { signal: context.signal });
+        }
+        catch (error) {
+            if (error?.name === 'AbortError' || context.signal?.aborted) throw error;
+            debugMktero(`Mktero: PDF text geometry unavailable (${error?.name || 'Error'})`);
+            return { pages: [], linkAnnotationsComplete: false };
+        }
+    };
+    // Only the MinerU decoder reads the conversion context.
+    const withPDFText = decode => {
+        const decodeWithContext = async (raw, context) => decode(raw, { pdfText: await readPDFText(context) });
+        decodeWithContext.readsContext = true;
+        return decodeWithContext;
+    };
+    const decodeInput = (decode, raw, context) => (decode.readsContext ? decode(raw, context) : decode(raw));
+    const prepareWithFigures = (decode, prepare) => async (raw, context) => {
+        // A saved correction is already a prepared document. Re-running figure
+        // restoration would discard the edit and requires a conversion context
+        // that revision reopening does not have.
+        if (raw?.userEdited) return raw;
+        const input = await decodeInput(decode, raw, context);
+        const draft = await figureRestoration.restore(input, context);
+        return finalizeRestoredDocument(input, draft, {
+            prepare, hash: sha256Hex, signal: context?.signal,
+        });
+    };
+    const progressiveWithFigures = (decode, prepare) => async (raw, context) => {
+        const input = await decodeInput(decode, raw, context);
+        const run = createProgressiveFigureRunner({
+            restoration: figureRestoration,
+            prepare,
+            finalize: finalizeRestoredDocument,
+            hash: sha256Hex,
+        });
+        return run(input, {
+            fileData: context.fileData,
+            signal: context.signal,
+            onEvent: context.onEvent,
+        });
+    };
+    // MinerU cloud and the hosted Mktero service share MinerU's page limit.
+    // The engine is the locator's, so the locator's dispose releases it.
+    const assertHostedPageLimit = createPDFPageLimitGuard({
+        countPages: (fileData, options) => pdfTextEngine.countPages(fileData, options),
+        onError: error => debugMktero(
+            `Mktero: PDF page count unavailable (${error?.name || 'Error'})`
+        ),
+    });
+    const conversion = new MinerUConversion({
+        onJob: recordDiagnosticJob,
+        client: new MinerUClient({
+            createAbortController: createZoteroAbortController,
+        }),
+        pendingTasks,
+        cache,
+        prepareResult: prepareWithFigures(withPDFText(createMinerUFigureInput), prepareMinerUResult),
+        // An unfinished restoration is cached as a marker only; the conversion
+        // restarts it from the raw result store.
+        progressiveResult: progressiveWithFigures(withPDFText(createMinerUFigureInput), prepareMinerUResult),
+        recoverFigures,
+        createPreviousCacheKeys: fileData => Promise.all(
+            MINERU_COMPATIBLE_CACHE_PROFILE_IDS.map(parserProfile => (
+                createMarkdownCacheKey(fileData, { parserProfile })
+            ))
+        ),
+        // A new profile entry takes the translations of the newest earlier
+        // entry of the same PDF.
+        createTranslationSourceKeys: fileData => Promise.all(
+            [...MINERU_PREVIOUS_PARSER_PROFILE_IDS, LEGACY_FIGURE_PROFILES.mineru].map(parserProfile => (
+                createMarkdownCacheKey(fileData, { parserProfile })
+            ))
+        ),
+        resultStore: mineruResultStore,
+        createResultKey: fileData => createMinerUResultKey({
+            fileData,
+            provider: 'mineru',
+            requestProfile: MINERU_REQUEST_PROFILE_ID,
+        }),
+        assertPageLimit: assertHostedPageLimit,
+        onError: error => logMkteroError(error),
+    });
+    const localConversion = new MinerULocalConversion({
+        client: new MinerULocalClient({
+            createAbortController: createZoteroAbortController,
+            onJob: recordDiagnosticJob,
+        }),
+        cache,
+        // The PDF's text layer is only read for a result with structure.
+        prepareResult: async (raw, context) => prepareLocalMinerUResult(raw, {
+            pdfText: raw?.layout ? await readPDFText(context) : null,
+        }),
+        resultStore: mineruResultStore,
+        createResultKey: fileData => createMinerUResultKey({
+            fileData,
+            provider: 'mineru-local',
+            requestProfile: MINERU_LOCAL_REQUEST_PROFILE_ID,
+        }),
+        createTranslationSourceKeys: fileData => Promise.all(
+            MINERU_LOCAL_PREVIOUS_PARSER_PROFILE_IDS.map(parserProfile => createMarkdownCacheKey(fileData, { parserProfile }))
+        ),
+        onError: error => logMkteroError(error),
+    });
+    const mineruConversion = createMinerUConversionFacade({
+        getEndpoint: () => getMinerUEndpoint(Zotero),
+        cloud: conversion,
+        local: localConversion,
+        getLocalApiKey: () => getMinerULocalApiKey(Zotero),
+        getLocalApiBase: () => getMinerULocalApiBase(Zotero),
+    });
+    const mineruExtractor = new MinerUDocumentExtractor({
+        zotero: Zotero,
+        onPDFRead: rememberPDF,
+        conversion: mineruConversion,
+        getApiKey: () => getMinerUEndpoint(Zotero) === MINERU_ENDPOINT_LOCAL
+            ? getMinerULocalApiKey(Zotero)
+            : getMinerUApiKey(Zotero),
+        getParserProfile: () => currentMinerUParserProfile(),
+        getPreviousParserProfiles: () => (
+            getMinerUEndpoint(Zotero) === MINERU_ENDPOINT_LOCAL
+                ? [...MINERU_LOCAL_PREVIOUS_PARSER_PROFILE_IDS]
+                : [
+                    ...MINERU_PREVIOUS_PARSER_PROFILE_IDS,
+                    LEGACY_FIGURE_PROFILES.mineru,
+                ]
+        ),
+        prepareResult: result => getMinerUEndpoint(Zotero) === MINERU_ENDPOINT_LOCAL
+            && !result?.userEdited
+            ? result
+            : prepareMinerUResult(result),
+        readFile: path => IOUtils.read(path),
+        preparePDFIndex: (itemID, options) => preparePDFIndexForItem(
+            itemID,
+            options,
+            pdfAnnotationLocator
+        ),
+        createCacheKey: (fileData, options) => createMinerUCacheKey(fileData, options),
+        createSourceHash: fileData => sha256Hex(fileData),
+        readRevision: options => readRevisionSnapshot(options),
+        isCacheEnabled: () => getMinerUCacheEnabled(Zotero),
+    });
+    const mistralConversion = new MistralConversion({
+        client: new MistralClient({
+            createAbortController: createZoteroAbortController,
+        }),
+        cache,
+        prepareResult: prepareWithFigures(decodeMistralResult, prepareMistralResult),
+        recoverFigures,
+        createPreviousCacheKeys: fileData => Promise.all(MISTRAL_COMPATIBLE_CACHE_PROFILE_IDS.map(parserProfile => (
+            createMarkdownCacheKey(fileData, { parserProfile })
+        ))),
+        onError: error => logMkteroError(error),
+    });
+    const mistralExtractor = new MistralDocumentExtractor({
+        zotero: Zotero,
+        onPDFRead: rememberPDF,
+        conversion: mistralConversion,
+        getApiKey: () => getMistralApiKey(Zotero),
+        readFile: path => IOUtils.read(path),
+        preparePDFIndex: (itemID, options) => preparePDFIndexForItem(
+            itemID,
+            options,
+            pdfAnnotationLocator
+        ),
+        createCacheKey: (fileData, options) => createMarkdownCacheKey(
+            fileData,
+            {
+                parserProfile: MISTRAL_PARSER_PROFILE_ID,
+                ...options,
+            }
+        ),
+        createSourceHash: fileData => sha256Hex(fileData),
+        readRevision: options => readRevisionSnapshot(options),
+        isCacheEnabled: () => getMinerUCacheEnabled(Zotero),
+    });
+    const hostedScope = createHostedConversionScope({
+        zotero: Zotero,
+        onChange: () => runtime.sharedConversion?.invalidateScope(),
+    });
+    runtime.hostedConversionScope = hostedScope;
+    const hostedClient = new MkteroConversionClient({
+        createAbortController: createZoteroAbortController,
+        onJob: recordDiagnosticJob,
+    });
+    const sharedHosted = new SharedMkteroConversion({
+        conversion: hostedClient,
+        getScope: hostedScope.current,
+        createController: createZoteroAbortController,
+        resultStore: mineruResultStore,
+        assertPageLimit: assertHostedPageLimit,
+        onCacheError: error => logMkteroError(error),
+        onConversionSettled: () => notifyConversionQuotaChanged(
+            typeof Services === 'undefined' ? null : Services
+        ),
+    });
+    runtime.sharedConversion = sharedHosted;
+    const mkteroExtractor = new MkteroDocumentExtractor({
+        zotero: Zotero,
+        onPDFRead: rememberPDF,
+        conversion: hostedClient,
+        sharedConversion: sharedHosted,
+        getSharedScope: hostedScope.current,
+        getApiBase: () => getAccountApiBase(Zotero),
+        onConversionSettled: () => notifyConversionQuotaChanged(
+            typeof Services === 'undefined' ? null : Services
+        ),
+        getAccessToken: options => ensureAccountAccessToken(options),
+        readFile: path => IOUtils.read(path),
+        preparePDFIndex: (itemID, options) => preparePDFIndexForItem(
+            itemID,
+            options,
+            pdfAnnotationLocator
+        ),
+        createCacheKey: (fileData, options) => createMinerUCacheKey(fileData, options),
+        createSourceHash: fileData => sha256Hex(fileData),
+        readRevision: options => readRevisionSnapshot(options),
+        cache,
+        isCacheEnabled: () => getMinerUCacheEnabled(Zotero),
+        prepareResult: prepareWithFigures(
+            withPDFText(createMinerUFigureInput),
+            prepareMinerUResult
+        ),
+        recoverFigures,
+        resultStore: mineruResultStore,
+        // The hosted service fixes its own MinerU request; its results are
+        // kept apart from direct MinerU results.
+        createResultKey: (fileData, { sourceHash } = {}) => createMinerUResultKey({
+            fileData,
+            sourceHash,
+            provider: 'mktero',
+            requestProfile: MINERU_REQUEST_PROFILE_ID,
+        }),
+        assertPageLimit: assertHostedPageLimit,
+    });
+    const importIndex = createZoteroMinerUImportIndex({
+        zotero: Zotero, ioUtils: IOUtils, pathUtils: PathUtils,
+    });
+    runtime.importIndex = importIndex;
+    // A malformed selection index remains an error on read, never a network miss.
+    await importIndex.load().catch(error => logMkteroError(error));
+    const prepareImportedResult = prepareWithFigures(
+        withPDFText(createMinerUFigureInput), prepareMinerUResult
+    );
+    const importedExtractor = new ImportedMinerUDocumentExtractor({
+        zotero: Zotero, index: importIndex, cache, resultStore: mineruResultStore,
+        onPDFRead: rememberPDF,
+        readFile: readLocalImportPDF,
+        isCacheEnabled: () => getMinerUCacheEnabled(Zotero),
+        readRevision: options => readRevisionSnapshot({ ...options, throwOnReadError: true }),
+        prepareResult: prepareImportedResult, recoverFigures,
+        preparePDFIndex: (itemID, options) => preparePDFIndexForItem(itemID, options, pdfAnnotationLocator),
+    });
+    runtime.importedExtractor = importedExtractor;
+    runtime.importReadiness = createImportedMinerUReadiness({
+        index: importIndex, extractor: importedExtractor, readiness: runtime.readiness,
+        getFileStamp: importedPDFStamp,
+        onChange: () => refreshMarkdownReadinessColumn(Zotero),
+        onError: logMkteroError,
+    });
+    runtime.importService = new MinerUCacheImportService({
+        zotero: Zotero,
+        onPDFRead: rememberPDF,
+        source: createZoteroLLMCacheSource({ zotero: Zotero, io: IOUtils, path: PathUtils }),
+        index: importIndex, cache, resultStore: mineruResultStore,
+        readFile: readLocalImportPDF,
+        countPages: (fileData, options) => pdfTextEngine.countPages(fileData, options),
+        isCacheEnabled: () => getMinerUCacheEnabled(Zotero),
+        prepareResult: prepareImportedResult, recoverFigures,
+        openPDF: (fileData, options) => figureRegionRenderer.open(fileData, options),
+        decodeImage: figureCanvasEnvironment.decodeImage,
+    });
+    const cacheLifecycle = createZoteroCacheLifecycle({
+        zotero: Zotero, ioUtils: IOUtils, pathUtils: PathUtils,
+        pdfIndexProfile: pdfTextEngine.profile,
+        stores: { markdown: cache, raw: mineruResultStore, revisions: runtime.revisionStore,
+            pdfIndex: pdfTextIndexCache, readingPosition: runtime.readingPositions },
+        annotations: annotationStore, groups: annotationGroupStore,
+        importIndex, readiness: runtime.readiness,
+        isBusy: record => Boolean(
+            runtime.presenter?.list?.().some(presentation => (
+                presentation.model?.sourceItemID === record.itemID
+                || presentation.model?.sourceHash === record.sourceHash
+                || record.artifacts.some(artifact => artifact.key === presentation.model?.cacheKey)
+            )) || backgroundFigureRestorations.has(record.itemID)
+            || backgroundContinuations.has(record.itemID)
+            || runtime.conversionRuns?.isActive(record.itemID)
+        ),
+        timers: createWindowTimers(() => liveZoteroWindow()),
+        onError: error => logMkteroError(error),
+        onStatus: status => publishCacheCleanupStatus(typeof Services === 'undefined' ? null : Services, status),
+        onSummary: summary => {
+            const { reasons, blockers: _blockers, ...counts } = summary;
+            if (Object.values(counts).some(Boolean)) {
+                debugMktero(`Mktero: local cache cleanup ${JSON.stringify({ ...counts, reasons })}`);
+            }
+        },
+    });
+    runtime.cacheLifecycle = cacheLifecycle;
+    runtime.disposeCacheCleanupStatus = registerCacheCleanupStatusProvider(typeof Services === 'undefined' ? null : Services, {
+        getStatus: () => cacheLifecycle.getStatus(),
+        retry: () => cacheLifecycle.requestCheck(),
+    });
+    for (const target of [mineruExtractor, mistralExtractor, mkteroExtractor,
+        importedExtractor, runtime.importService]) {
+        for (const method of ['extract', 'readCached', 'importLocal']) {
+            if (typeof target[method] !== 'function') continue;
+            const original = target[method].bind(target);
+            target[method] = (...args) => cacheLifecycle.use(() => original(...args), { itemID: args[0] });
+        }
+    }
+    cacheLifecycle.start();
+    const extractor = new ConversionProviderRouter({
+        getProvider: () => getConversionProvider(Zotero),
+        imported: importedExtractor,
+        providers: {
+            mineru: mineruExtractor,
+            mistral: mistralExtractor,
+            mktero: mkteroExtractor,
+        },
+    });
+    runtime.extractor = extractor;
+    runtime.service = new MarkdownDocumentService({
+        extractor,
+        annotationOverlay,
+        localAnnotations,
+        savedResolver: runtime.savedMarkdownResolver,
+        translate: runtimeTranslate,
+    });
+    const readItemPDFBytes = async (item, tag = 'figures') => {
+        let targetItem = item;
+        if (targetItem?.isRegularItem?.() && typeof targetItem.getBestAttachment === 'function') {
+            targetItem = await targetItem.getBestAttachment().catch(() => targetItem);
+        }
+        const filePath = await targetItem?.getFilePathAsync?.();
+        if (!filePath) {
+            debugMktero(`Mktero SDT ${tag} skipped: no attachment file path`);
+            return null;
+        }
+        if (typeof IOUtils?.exists === 'function') {
+            const present = await IOUtils.exists(filePath).catch(() => true);
+            if (!present) {
+                debugMktero(`Mktero SDT ${tag} skipped: attachment file missing at ${filePath}`);
+                return null;
+            }
+        }
+        let fileData = null;
+        if (typeof IOUtils?.read === 'function') {
+            fileData = await IOUtils.read(filePath);
+        }
+        else if (typeof Zotero.File?.getBinaryContentsAsync === 'function') {
+            const raw = await Zotero.File.getBinaryContentsAsync(filePath);
+            fileData = raw instanceof Uint8Array
+                ? raw
+                : Uint8Array.from(raw, ch => ch.charCodeAt(0) & 0xff);
+        }
+        if (!fileData?.length) {
+            debugMktero(`Mktero SDT ${tag} skipped: empty PDF bytes`);
+            return null;
+        }
+        return fileData;
+    };
+    runtime.sdtService = new MarkdownDocumentService({
+        extractor: new ZoteroSDTExtractor(Zotero, {
+            localOcrClient: createLocalOnnxOcrClient({
+                getSettings: () => readLocalOcrSettings(Zotero),
+                createAbortController: createZoteroAbortController,
+            }),
+            extractPageGeometry: async (item, pageIndexes, { signal } = {}) => {
+                if (!pageIndexes?.length || !runtime.figureRegionRenderer?.open) return null;
+                const fileData = await readItemPDFBytes(item, 'geometry');
+                if (!fileData) return null;
+                const session = await runtime.figureRegionRenderer.open(fileData, { signal });
+                try {
+                    if (typeof session.getPageLayoutGeometry !== 'function') return null;
+                    const geometryByPage = new Map();
+                    for (const pageIndex of pageIndexes) {
+                        if (signal?.aborted) break;
+                        try {
+                            const geom = await session.getPageLayoutGeometry(pageIndex, { signal });
+                            if (geom) geometryByPage.set(pageIndex, geom);
+                        }
+                        catch (geoErr) {
+                            if (geoErr?.name === 'AbortError' || signal?.aborted) throw geoErr;
+                            debugMktero(`Mktero SDT layout geometry skipped p.${pageIndex + 1}: ${geoErr?.message}`);
+                        }
+                    }
+                    return geometryByPage;
+                }
+                finally {
+                    await session.close?.().catch(() => {});
+                }
+            },
+            renderFigures: async (item, requests, { signal } = {}) => {
+                if (!requests?.length || !runtime.figureRegionRenderer?.open) return [];
+                const fileData = await readItemPDFBytes(item, 'figures');
+                if (!fileData) return [];
+                const byPage = new Map();
+                for (const req of requests) {
+                    if (!Number.isSafeInteger(req?.pageIndex) || !Array.isArray(req?.bbox)) continue;
+                    const list = byPage.get(req.pageIndex) || [];
+                    list.push(req);
+                    byPage.set(req.pageIndex, list);
+                }
+                const session = await runtime.figureRegionRenderer.open(fileData, { signal });
+                try {
+                    const results = [];
+                    for (const [pageIndex, pageReqs] of byPage) {
+                        if (signal?.aborted) break;
+                        let rotation = pageReqs[0]?.rotation || 0;
+                        try {
+                            const geometry = await session.getPageGeometry(pageIndex, { signal });
+                            if (geometry && [0, 90, 180, 270].includes(geometry.rotation)) {
+                                rotation = geometry.rotation;
+                            }
+                        }
+                        catch (geoErr) {
+                            if (geoErr?.name === 'AbortError' || signal?.aborted) throw geoErr;
+                            debugMktero(`Mktero SDT geometry fallback on page ${pageIndex}: ${geoErr?.message}`);
+                        }
+                        for (let offset = 0; offset < pageReqs.length; offset += 32) {
+                            if (signal?.aborted) break;
+                            const chunk = pageReqs.slice(offset, offset + 32);
+                            const byID = new Map(chunk.map(req => [req.path, req]));
+                            let batchHandled = false;
+                            if (chunk.length > 1 && typeof session.renderPageCrops === 'function') {
+                                try {
+                                    const batch = await session.renderPageCrops({
+                                        pageIndex,
+                                        coordinateFrame: 'display-cropbox',
+                                        rotation,
+                                        dpi: 150,
+                                        regions: chunk.map(req => ({
+                                            id: req.path,
+                                            bbox: req.bbox,
+                                            ...(req.cropRotation ? { cropRotation: req.cropRotation } : {}),
+                                        })),
+                                    }, { signal });
+                                    for (const entry of batch?.crops || []) {
+                                        const req = byID.get(entry.id);
+                                        if (req && entry?.crop?.data?.length) {
+                                            results.push({
+                                                path: req.path,
+                                                mimeType: entry.crop.mimeType || 'image/png',
+                                                data: entry.crop.data,
+                                                alt: req.alt || 'Figure',
+                                            });
+                                        }
+                                    }
+                                    batchHandled = true;
+                                }
+                                catch (batchErr) {
+                                    if (batchErr?.name === 'AbortError' || signal?.aborted) throw batchErr;
+                                    debugMktero(`Mktero SDT page crop batch fallback p.${pageIndex + 1}: ${batchErr?.message}`);
+                                }
+                            }
+                            if (batchHandled) continue;
+                            for (const req of chunk) {
+                                if (signal?.aborted) break;
+                                try {
+                                    const crop = await session.renderRegion({
+                                        pageIndex,
+                                        bbox: req.bbox,
+                                        coordinateFrame: 'display-cropbox',
+                                        rotation,
+                                        ...(req.cropRotation ? { cropRotation: req.cropRotation } : {}),
+                                        dpi: 150,
+                                    }, { signal });
+                                    if (crop?.data?.length) {
+                                        results.push({
+                                            path: req.path,
+                                            mimeType: crop.mimeType || 'image/png',
+                                            data: crop.data,
+                                            alt: req.alt || 'Figure',
+                                        });
+                                    }
+                                }
+                                catch (cropErr) {
+                                    if (cropErr?.name === 'AbortError' || signal?.aborted) throw cropErr;
+                                    debugMktero(`Mktero SDT crop skipped (${req.path}): ${cropErr?.message}`);
+                                }
+                            }
+                        }
+                    }
+                    return results;
+                }
+                finally {
+                    await session.close?.().catch(() => {});
+                }
+            },
+        }),
+        annotationOverlay,
+        localAnnotations,
+        translate: runtimeTranslate,
+    });
+    runtime.conversionRuns = createConversionRunRegistry({
+        createController: createZoteroAbortController,
+        execute: executeItemConversion,
+        beforeReplace: (previous, next) => sharedHosted.reserveReplacement(previous, next),
+        onSettled: signal => sharedHosted.releaseRun(signal),
+    });
+    runtime.conversionBatch = createConversionBatch({
+        isReady: candidate => itemHasReadableMarkdown(candidate.itemID),
+        isActive: candidate => runtime.conversionRuns.isActive(candidate.itemID),
+        isBlockedError: conversionNeedsSettings,
+        getScope: currentConversionScope,
+        convert: convertBatchItem,
+        onEvent: handleBatchEvent,
+        createController: createZoteroAbortController,
+    });
+    runtime.annotationOverlayRefresher = createAnnotationOverlayRefresher({
+        presenter,
+        service: runtime.service,
+    });
+    runtime.disposeAnnotationObserver = registerZoteroAnnotationObserver(
+        Zotero,
+        {
+            onChange: itemIDs => (
+                runtime.annotationOverlayRefresher?.refresh(itemIDs)
+            ),
+            onError: error => logMkteroError(error),
+        }
+    );
+    runtime.disposeCacheObserver = observeLocalCacheCleared(
+        typeof Services === 'undefined' ? null : Services,
+        handleLocalCacheCleared
+    );
+    runtime.disposeAITargetLanguageObserver = observeAITargetLanguage(
+        Zotero,
+        targetLanguage => {
+            try {
+                updateOpenDocumentTranslationLanguage(targetLanguage);
+            }
+            catch (error) {
+                logMkteroError(error);
+            }
+        }
+    );
+    const catalogWindow = () => liveZoteroWindow();
+    runtime.reasoningCatalogStore = createAIReasoningCatalogStore({
+        fetch: createWindowFetch(catalogWindow),
+        createAbortController: createZoteroAbortController,
+        ...createWindowTimers(catalogWindow),
+    });
+    runtime.disposeReasoningCatalogHost = attachAIReasoningCatalogHost(
+        Zotero,
+        runtime.reasoningCatalogStore
+    );
+    void runtime.reasoningCatalogStore.load();
+    Promise.resolve(readinessReady)
+        .catch(error => logMkteroError(error))
+        .then(() => cache.prune())
+        .then(() => cache.listReadableEntries())
+        .then(entries => runtime.readiness?.retainLiveEntries(entries))
+        .catch(error => logMkteroError(error));
+    runtime.citationCache?.prune().catch(error => logMkteroError(error));
+    pdfTextIndexCache.prune().catch(error => logMkteroError(error));
+    mineruResultStore.prune().catch(error => logMkteroError(error));
+    pendingTasks.prune().catch(error => logMkteroError(error));
+    presenter.ensureSessionStateFilter();
+    const preferencePaneID = await registerMinerUPreferencesPane({
+        zotero: Zotero,
+        pluginID: id,
+        rootURI,
+        translate: runtimeTranslate,
+    });
+    if (runtime.presenter !== presenter) {
+        Zotero.PreferencePanes.unregister?.(preferencePaneID);
+        return;
+    }
+    runtime.preferencePaneID = preferencePaneID;
+    const accountWindow = () => liveZoteroWindow();
+    const accountTimers = createWindowTimers(accountWindow);
+    const accountFetch = createWindowFetch(accountWindow, {
+        fallback: globalThis.fetch?.bind(globalThis),
+    });
+    if (isAccountSignedIn(getAccountSession(Zotero))) {
+        runtime.disposeClientHeartbeat = startAccountClientHeartbeat(Zotero, {
+            fetchImpl: accountFetch,
+            setTimeoutImpl: (callback, delay) => accountTimers.setTimer(callback, delay),
+            clearTimeoutImpl: handle => accountTimers.clearTimer(handle),
+            onError: error => logMkteroError(error),
+        }).dispose;
+    }
+    // Reading activity is reported only while the hosted converter is the
+    // selected provider, and it follows the preference as it changes rather than
+    // only at startup. A reader who switches to their own MinerU or Mistral
+    // service has opted out of sending anything to Mktero, so the counters stop
+    // and the reporter stops with them.
+    const readingActivityOptions = {
+        fetchImpl: accountFetch,
+        setTimeoutImpl: (callback, delay) => accountTimers.setTimer(callback, delay),
+        clearTimeoutImpl: handle => accountTimers.clearTimer(handle),
+        onError: error => logMkteroError(error),
+        onSchedule: event => debugMktero(
+            `Mktero reading activity: schedule ${JSON.stringify(event)}`
+        ),
+    };
+    syncReadingActivityReporter(readingActivityOptions);
+    runtime.disposeReadingActivityProviderObserver = observeConversionProfile(
+        Zotero,
+        () => syncReadingActivityReporter(readingActivityOptions)
+    );
+    // Signing in or out also decides whether the reporter may run, and neither
+    // changes the conversion profile. Without this observer a session that starts
+    // signed out and signs in later never starts the reporter at all, because
+    // startup was the only other caller.
+    runtime.disposeReadingActivityAccountObserver = observeAccountSession(
+        Zotero,
+        () => syncReadingActivityReporter(readingActivityOptions)
+    );
+    registerReaderToolbarAction();
+    registerMainWindowContextMenu(Zotero.getMainWindow?.());
+    registerDiagnosticMenu(Zotero.getMainWindow?.());
+
+    debugMktero('Mktero: started');
+};
+
+function mainWindowWorker() {
+    const win = Zotero.getMainWindow();
+    const WorkerType = win?.Worker || globalThis.Worker;
+    if (typeof WorkerType !== 'function') throw new Error('Web Workers are unavailable');
+    return WorkerType;
+}
+
+function logFigureAssetSizes(label, document) {
+    const generated = (document?.assets || []).filter(asset => (
+        typeof asset?.path === 'string' && asset.path.startsWith('generated/figures/')
+    ));
+    if (!generated.length) return;
+    debugMktero(`Mktero: ${label}: figure assets ` + generated.map(asset => (
+        `${asset.path.split('/').pop()}=${asset.data?.byteLength ?? '?'}`
+    )).join(', '));
+}
+
+// PDF.js needs cMap/standard-font/WASM bytes that live inside the XPI. Read
+// them from the archive (or a plain directory) once and reuse the map.
+let figurePdfAssetsPromise = null;
+function loadFigurePDFAssets(rootURI) {
+    if (!figurePdfAssetsPromise) {
+        figurePdfAssetsPromise = readFigurePDFAssets(rootURI).catch(error => {
+            figurePdfAssetsPromise = null;
+            throw error;
+        });
+    }
+    return figurePdfAssetsPromise;
+}
+
+async function readFigurePDFAssets(rootURI) {
+    const directories = [
+        ['cMapUrl', 'pdfjs/cmaps/'],
+        ['standardFontDataUrl', 'pdfjs/standard_fonts/'],
+        ['wasmUrl', 'pdfjs/wasm/'],
+    ];
+    const assets = new Map();
+    if (rootURI.startsWith('jar:')) {
+        const inner = rootURI.slice('jar:'.length);
+        const separator = inner.indexOf('!/');
+        if (separator < 0) throw new Error('Unsupported extension root URI');
+        const archivePath = Services.io.newURI(inner.slice(0, separator))
+            .QueryInterface(Components.interfaces.nsIFileURL).file.path;
+        const base = decodeURIComponent(inner.slice(separator + 2)).replace(/^\/+/u, '');
+        const entries = unzipSync(await IOUtils.read(archivePath));
+        for (const [kind, directory] of directories) {
+            const prefix = base ? `${base}${directory}` : directory;
+            for (const [name, data] of Object.entries(entries)) {
+                if (name.startsWith(prefix) && !name.endsWith('/')) {
+                    assets.set(`${kind}:${name.slice(prefix.length)}`, data);
+                }
+            }
+        }
+        if (!assets.size) throw new Error('No PDF assets found in the extension archive');
+        return assets;
+    }
+    if (!rootURI.startsWith('file:')) throw new Error('Unsupported extension asset root');
+    const basePath = Services.io.newURI(rootURI)
+        .QueryInterface(Components.interfaces.nsIFileURL).file.path;
+    for (const [kind, directory] of directories) {
+        const path = PathUtils.join(basePath, directory.replace(/\/$/u, ''));
+        for (const child of await IOUtils.getChildren(path)) {
+            assets.set(`${kind}:${PathUtils.filename(child)}`, await IOUtils.read(child));
+        }
+    }
+    if (!assets.size) throw new Error('No PDF assets found in the extension directory');
+    return assets;
+}
+
+async function readFigureBinaryAsset(rootURI, kind, filename) {
+    const assets = await loadFigurePDFAssets(rootURI);
+    return assets.get(`${kind}:${filename}`) || null;
+}
+
+
+async function loadFigureWorkerSource(rootURI) {
+    const url = `${rootURI}figure.worker.js`;
+    const errors = [];
+    if (typeof Zotero.File?.getContentsFromURLAsync === 'function') {
+        try {
+            const contents = await Zotero.File.getContentsFromURLAsync(url);
+            if (typeof contents === 'string' && contents.length) return contents;
+            if (ArrayBuffer.isView(contents) && contents.byteLength) {
+                return new TextDecoder().decode(contents);
+            }
+            errors.push('URL read returned no data');
+        }
+        catch (error) { errors.push(String(error?.message || error)); }
+    }
+    if (url.startsWith('jar:')) {
+        try {
+            const inner = url.slice('jar:'.length);
+            const separator = inner.indexOf('!/');
+            if (separator > 0) {
+                const archivePath = Services.io.newURI(inner.slice(0, separator))
+                    .QueryInterface(Components.interfaces.nsIFileURL).file.path;
+                const entry = decodeURIComponent(inner.slice(separator + 2)).replace(/^\/+/u, '');
+                const archive = await IOUtils.read(archivePath);
+                const entries = unzipSync(archive);
+                const data = entries[entry];
+                if (data?.length) return new TextDecoder().decode(data);
+                errors.push(`XPI entry ${entry} is missing`);
+            }
+        }
+        catch (error) { errors.push(String(error?.message || error)); }
+    }
+    try {
+        const uri = Services.io.newURI(url);
+        if (uri.schemeIs?.('file')) {
+            const file = uri.QueryInterface(Components.interfaces.nsIFileURL).file;
+            const contents = await IOUtils.readUTF8(file.path);
+            if (contents.length) return contents;
+        }
+    }
+    catch (error) { errors.push(String(error?.message || error)); }
+    try {
+        const contents = await IOUtils.readUTF8(url);
+        if (typeof contents === 'string' && contents.length) return contents;
+    }
+    catch (error) { errors.push(String(error?.message || error)); }
+    throw new Error(`Figure worker source unavailable: ${errors.join('; ')}`);
+}
+
+globalThis.shutdown = function shutdown() {
+    // Reading activity has no shutdown flush. It is reported by its timer only:
+    // a request during teardown would race a window that is already gone, and the
+    // two-minute interval already bounds how much an abrupt quit can lose.
+    const cacheLifecycleDisposed = runtime.cacheLifecycle?.dispose();
+    runtime.cacheLifecycle = null;
+    closeDiagnosticReportDialogs();
+    disposeDiagnosticMenus();
+    conversionFailures.clear();
+    runtime.pendingSelectionReveals?.clear();
+    abortAllConversions();
+    const sharedConversionStopped = runtime.sharedConversion?.dispose();
+    runtime.hostedConversionScope?.dispose();
+    abortObsidianExport();
+    abortDocumentExport();
+    abortAllTranslations();
+    for (const controller of runtime.sdtExports.values()) controller.abort();
+    runtime.sdtExports.clear();
+    for (const controller of runtime.sdtReaderRuns.values()) controller.abort();
+    runtime.sdtReaderRuns.clear();
+    runtime.reasoningCatalogStore?.dispose();
+    runtime.disposeReasoningCatalogHost?.();
+    runtime.disposeClientHeartbeat?.();
+    // Reading activity is timer-only, so stopping the timer is the whole teardown.
+    // Without this the two-minute timer outlives shutdown and Zotero keeps an
+    // extension timer alive after the plugin is gone.
+    runtime.readingActivityReporter?.dispose?.();
+    runtime.readingActivityReporter = null;
+    runtime.disposeAnnotationObserver?.();
+    runtime.disposeReferenceObserver?.();
+    runtime.referenceImportService?.dispose?.();
+    runtime.disposeCacheObserver?.();
+    runtime.disposeCacheCleanupStatus?.();
+    runtime.disposeAITargetLanguageObserver?.();
+    runtime.disposeConversionProfileObserver?.();
+    runtime.disposeReadingActivityProviderObserver?.();
+    runtime.disposeReadingActivityAccountObserver?.();
+    runtime.cache?.setStoreChangeListener?.(null);
+    runtime.readinessColumn?.dispose();
+    runtime.readiness?.dispose();
+    runtime.localAnnotations?.dispose();
+    runtime.zoteroNotes?.dispose();
+    runtime.pdfAnnotationLocator?.dispose();
+    void runtime.sourcePeekRenderer?.disposeAll();
+    void runtime.figureRegionRenderer?.disposeAll();
+    runtime.annotationOverlayRefresher?.dispose();
+    runtime.disposeToolbar?.();
+    disposeAllContextMenus();
+    runtime.actionsTags?.dispose();
+    runtime.citationPresenter?.dispose();
+    // Closing the tabs saves any open correction into its revision session,
+    // so the sessions are destroyed only after the presenter. A failure while
+    // closing the tabs must not skip that.
+    try {
+        runtime.presenter?.dispose();
+    }
+    catch (error) {
+        logMkteroError(error);
+    }
+    const revisionSessionsDestroyed = destroyAllRevisionSessions();
+    if (runtime.preferencePaneID) {
+        Zotero.PreferencePanes.unregister?.(runtime.preferencePaneID);
+    }
+    runtime.disposeToolbar = null;
+    runtime.presenter = null;
+    runtime.citationPresenter = null;
+    runtime.citationGraph = null;
+    runtime.citationLibrary = null;
+    runtime.citationCache = null;
+    runtime.referenceLibrary = null;
+    runtime.referenceImportService = null;
+    runtime.paperReferencesService?.clearCache?.();
+    runtime.paperReferencesService = null;
+    runtime.paperReferencesCache = null;
+    runtime.service = null;
+    runtime.sdtService = null;
+    runtime.sharedConversion = null;
+    runtime.hostedConversionScope = null;
+    runtime.conversionRuns = null;
+    runtime.importReadiness?.dispose();
+    runtime.importReadiness = null;
+    runtime.importedExtractor = null;
+    runtime.importService = null;
+    runtime.importIndex = null;
+    runtime.conversionBatch = null;
+    runtime.conversionActivity = null;
+    runtime.conversionProgress = null;
+    runtime.obsidianExportProgress = null;
+    runtime.documentExportProgress = null;
+    runtime.extractor = null;
+    runtime.cache = null;
+    runtime.readiness = null;
+    runtime.readinessColumn = null;
+    runtime.disposeConversionProfileObserver = null;
+    runtime.disposeReadingActivityProviderObserver = null;
+    runtime.disposeReadingActivityAccountObserver = null;
+    runtime.translationService = null;
+    runtime.translationRequests = null;
+    runtime.revisionStore = null;
+    runtime.readingPositions = null;
+    runtime.revisionSessions = null;
+    runtime.pdfTextIndexCache = null;
+    runtime.pdfAnnotationLocator = null;
+    runtime.sourcePeekRenderer = null;
+    runtime.figureRegionRenderer = null;
+    runtime.savedMarkdownStore = null;
+    runtime.savedMarkdownResolver = null;
+    runtime.markdownExporter = null;
+    runtime.obsidianExporter = null;
+    runtime.sdtSource = null;
+    runtime.epubExporter = null;
+    runtime.rootURI = null;
+    runtime.localization = null;
+    runtime.annotationActions = null;
+    runtime.actionsTags = null;
+    runtime.sourceNavigation = null;
+    runtime.clipboard = null;
+    runtime.diagnosticLog?.clear();
+    runtime.diagnosticLog = null;
+    runtime.diagnosticMenus = new Map();
+    runtime.evidenceReference = null;
+    runtime.disposeAnnotationObserver = null;
+    runtime.disposeReferenceObserver = null;
+    runtime.disposeCacheObserver = null;
+    runtime.disposeCacheCleanupStatus = null;
+    runtime.disposeAITargetLanguageObserver = null;
+    runtime.annotationOverlayRefresher = null;
+    runtime.localAnnotations = null;
+    runtime.zoteroNotes = null;
+    runtime.annotationGroups = null;
+    runtime.preferencePaneID = null;
+    runtime.reasoningCatalogStore = null;
+    runtime.disposeReasoningCatalogHost = null;
+    runtime.disposeClientHeartbeat = null;
+    runtime.readingActivity = null;
+    runtime.readingActivityReporter = null;
+    runtime.readingActivityEpoch = '';
+    runtime.id = null;
+    // Zotero waits for a promise returned by shutdown before it closes the
+    // database or replaces the extension, so the corrections saved by the
+    // closing tabs reach the profile first.
+    return Promise.all([
+        revisionSessionsDestroyed,
+        cacheLifecycleDisposed,
+        sharedConversionStopped,
+    ]);
+};
+
+globalThis.uninstall = async function uninstall() {};
+globalThis.onMainWindowLoad = function onMainWindowLoad({ window }) {
+    runtime.cacheLifecycle?.resume();
+    registerMainWindowContextMenu(window);
+    registerDiagnosticMenu(window);
+    installProgressButton(window);
+    installObsidianExportProgressButton(window);
+    installDocumentExportProgressButton(window);
+};
+globalThis.onMainWindowUnload = function onMainWindowUnload({ window }) {
+    runtime.presenter?.closeForWindow(window);
+    if (window?.document) closeDiagnosticReportDialogs(window.document);
+    disposeMainWindowContextMenu(window);
+    disposeDiagnosticMenu(window);
+    disposeProgressButton(window);
+    disposeObsidianExportProgressButton(window);
+    disposeDocumentExportProgressButton(window);
+    runtime.citationPresenter?.closeForWindow(window);
+};
+
+async function openReaderAsMarkdown(reader, { forceRefresh = false } = {}) {
+    return openItemAsSDTMarkdown(reader.itemID, {
+        forceRefresh,
+        entryPoint: 'reader-toolbar',
+    });
+}
+
+async function openItemAsSDTMarkdown(itemID, options = {}) {
+    return openItemAsMarkdown(itemID, {
+        ...options,
+        operation: 'sdt-reader',
+    });
+}
+
+async function openCitationGraph(itemID, { forceRefresh = false } = {}) {
+    if (!runtime.citationLibrary || !runtime.citationPresenter) {
+        throw new Error(runtimeTranslate('graph.loadFailed'));
+    }
+    const origin = await runtime.citationLibrary.resolveGraphOrigin(itemID);
+    return runtime.citationPresenter.open({
+        libraryID: origin.libraryID,
+        focusItemID: origin.itemID,
+        sourceItemID: itemID,
+        forceRefresh,
+    });
+}
+
+function normalizeCitationNodeTitle(value) {
+    return String(value || '')
+        .replace(/<[^>]+>/gu, ' ')
+        .normalize('NFKD')
+        .replace(/\p{M}/gu, '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim();
+}
+
+function citationNodeTitleJaccard(left, right) {
+    const a = new Set(normalizeCitationNodeTitle(left).split(/\s+/u).filter(t => t.length >= 3));
+    const b = new Set(normalizeCitationNodeTitle(right).split(/\s+/u).filter(t => t.length >= 3));
+    if (!a.size || !b.size) return 0;
+    let hits = 0;
+    for (const tok of a) if (b.has(tok)) hits++;
+    return hits ? hits / (a.size + b.size - hits) : 0;
+}
+
+async function resolveCitationNodeInZotero(node, { signal } = {}) {
+    if (!node || typeof node !== 'object') {
+        return { itemID: null, libraryID: null, attachment: null };
+    }
+    let resolvedItemID = !node.external && node.itemID ? node.itemID : null;
+    let resolvedLibraryID = node.libraryID ?? null;
+    let attachment = await findCitationPaperPDFAttachment(Zotero, {
+        ...node,
+        ...(resolvedItemID ? { itemID: resolvedItemID } : {}),
+    }).catch(() => null);
+    if (attachment?.id) {
+        if (!resolvedItemID) {
+            const parentID = attachment.parentItemID ?? attachment.parentItem?.id ?? null;
+            if (parentID) resolvedItemID = parentID;
+        }
+        return {
+            itemID: resolvedItemID,
+            libraryID: attachment.libraryID ?? resolvedLibraryID,
+            attachment,
+        };
+    }
+
+    if (runtime.referenceLibrary?.find && !signal?.aborted) {
+        const refCandidate = {
+            title: String(node.title || '').trim(),
+            authors: Array.isArray(node.authors) ? node.authors : [],
+            year: node.year || 0,
+            doi: node.identifiers?.doi || node.doi || '',
+            arxivID: node.identifiers?.arxivID || node.arxivID || '',
+            isbn: node.identifiers?.isbn || node.isbn || '',
+            openAlexID: node.identifiers?.openAlexID || node.openAlexID || '',
+            identifiers: {
+                ...(node.identifiers || {}),
+                ...(node.doi ? { doi: node.doi } : {}),
+                ...(node.arxivID ? { arxivID: node.arxivID } : {}),
+                ...(node.isbn ? { isbn: node.isbn } : {}),
+                ...(node.openAlexID ? { openAlexID: node.openAlexID } : {}),
+            },
+        };
+        const found = await runtime.referenceLibrary.find(refCandidate, {
+            targetLibraryID: resolvedLibraryID,
+            promoteHighConfidenceTitleMatches: true,
+            signal,
+        }).catch(() => null);
+        if (found) {
+            const pool = [
+                ...(Array.isArray(found.selectedMatches) ? found.selectedMatches : []),
+                ...(Array.isArray(found.otherMatches) ? found.otherMatches : []),
+            ];
+            if (!pool.length && Array.isArray(found.candidates) && found.candidates.length && refCandidate.title) {
+                const targetNorm = normalizeCitationNodeTitle(refCandidate.title);
+                for (const cand of found.candidates) {
+                    const candNorm = normalizeCitationNodeTitle(cand?.title);
+                    if (!candNorm) continue;
+                    if (candNorm === targetNorm || citationNodeTitleJaccard(targetNorm, candNorm) >= 0.85) {
+                        pool.push(cand);
+                    }
+                }
+            }
+            const preferred = pool.find(m => m?.hasPDF) || pool[0] || null;
+            if (preferred?.itemID) {
+                resolvedItemID = preferred.itemID;
+                resolvedLibraryID = preferred.libraryID ?? resolvedLibraryID;
+                attachment = await findCitationPaperPDFAttachment(Zotero, {
+                    ...node,
+                    itemID: resolvedItemID,
+                    libraryID: resolvedLibraryID,
+                }).catch(() => null);
+            }
+        }
+    }
+
+    return {
+        itemID: resolvedItemID,
+        libraryID: resolvedLibraryID,
+        attachment,
+    };
+}
+
+async function openCitationPaperWithMktero(node) {
+    const resolved = await resolveCitationNodeInZotero(node);
+    const attachment = resolved.attachment || await findCitationPaperPDFAttachment(Zotero, node);
+    if (!attachment) {
+        const error = new Error(
+            'A PDF attachment is required to open a citation with Dinhtree'
+        );
+        error.code = 'CITATION_PDF_REQUIRED';
+        throw error;
+    }
+    return openItemAsSDTMarkdown(attachment.id, {
+        entryPoint: 'citation-graph',
+    });
+}
+
+async function openCitationPaperPDF(node) {
+    const resolved = await resolveCitationNodeInZotero(node);
+    const attachment = resolved.attachment || await findCitationPaperPDFAttachment(Zotero, node);
+    if (attachment?.id && typeof Zotero.Reader?.open === 'function') {
+        await Zotero.Reader.open(attachment.id);
+        return { kind: 'pdf', itemID: attachment.id };
+    }
+    if (resolved.itemID) {
+        const pane = Zotero.getMainWindow?.()?.ZoteroPane;
+        if (typeof pane?.selectItem === 'function') {
+            await pane.selectItem(resolved.itemID);
+            return { kind: 'item', itemID: resolved.itemID };
+        }
+    }
+    const error = new Error(
+        'A PDF attachment is required to open a citation PDF'
+    );
+    error.code = 'CITATION_PDF_REQUIRED';
+    throw error;
+}
+
+async function openItemAsMarkdown(itemID, {
+    forceRefresh = false,
+    entryPoint = 'item-menu',
+    operation = 'convert',
+    localOnly = false,
+} = {}) {
+    const importing = operation === 'import-llm-cache';
+    const sdtReading = operation === 'sdt-reader';
+    if (importing && isItemPreparing(itemID)) {
+        throw Object.assign(new Error('The PDF already has an active operation'), { code: 'LLM_CACHE_BUSY' });
+    }
+    const presentation = runtime.presenter.open(itemID, {
+        sourceItemID: itemID,
+        onClose: ({ reason = MARKDOWN_TAB_CLOSE_REASONS.USER } = {}) => {
+            abortSDTReader(itemID);
+            runtime.pendingSelectionReveals?.delete(itemID);
+            releaseTabConversion(itemID, reason);
+            void runtime.sourcePeekRenderer?.dispose(itemID);
+            abortDocumentTranslations(itemID);
+            runtime.citationPresenter?.closeForItem(itemID);
+            void closeRevisionSession(itemID).finally(() => runtime.cacheLifecycle?.retry());
+            void runtime.actionsTags?.closeMarkdownSession({
+                sessionID: itemID,
+                sourceItemID: itemID,
+                reason,
+            });
+        },
+        onReparse: () => {
+            abortDocumentTranslations(itemID);
+            return sdtReading
+                ? openItemAsSDTMarkdown(itemID, {
+                    forceRefresh: true,
+                    entryPoint,
+                })
+                : requestItemReparse(itemID, entryPoint);
+        },
+        onOpenCitationGraph: sourceItemID => (
+            openCitationGraph(sourceItemID || itemID)
+        ),
+        onOpenSettings: () => openMinerUPreferences(Zotero),
+        onSaveSnapshot: () => saveSnapshotForItem(itemID),
+        onExportMarkdown: options => exportMarkdownForDocument(itemID, options),
+        onExportObsidian: options => exportObsidianForDocument(itemID, options),
+        onOpenObsidian: options => openObsidianForDocument(itemID, options),
+        onExportEpub: options => exportEpubForDocument(itemID, options),
+        onReportProblem: reportProblemForItem(itemID),
+        onSetCorrectionMode: enabled => setCorrectionMode(itemID, enabled),
+        onCommitCorrection: correction => commitCorrection(itemID, correction),
+        onRestoreCorrection: blockID => restoreCorrection(itemID, blockID),
+        onRestoreAllCorrections: () => restoreAllCorrections(itemID),
+        onTranslateDocument: options => translateDocument(itemID, options),
+        onCancelDocumentTranslation: () => cancelDocumentTranslation(itemID),
+        onTranslateSelection: ({ text, onTextDelta } = {}) => (
+            translateSelection(itemID, { text, onTextDelta })
+        ),
+        onCancelSelectionTranslation: () => cancelSelectionTranslation(itemID),
+        shouldAutoTranslateSelection: () => isAutoSelectionTranslationEnabled(),
+        onCopySelectionTranslation: text => copyCode(text),
+        onSetTranslationView: view => setTranslationView(itemID, view),
+        onSelectTranslationLanguage: language => (
+            selectTranslationLanguage(itemID, language)
+        ),
+        onChangeAnnotationColor: (annotationID, color) => (
+            runAnnotationAction('changeColor', itemID, annotationID, color)
+        ),
+        onUpdateAnnotationComment: (annotationID, comment) => (
+            runAnnotationAction('updateComment', itemID, annotationID, comment)
+        ),
+        onDeleteAnnotation: annotationID => (
+            runAnnotationAction('deleteAnnotation', itemID, annotationID)
+        ),
+        onOpenAnnotationInPDF: annotationID => (
+            runAnnotationAction('openInPDF', itemID, annotationID)
+        ),
+        onOpenSourceInPDF: location => openSourceInPDF(itemID, location),
+        onRenderSourcePeek: (location, options) => (
+            runtime.sourcePeekRenderer?.render(itemID, location, options)
+        ),
+        onDisposeSourcePeek: () => runtime.sourcePeekRenderer?.dispose(itemID),
+        onCopySourcedMarkdown: target => copySourcedMarkdown(itemID, target),
+        onCopyCode: (code, options) => copyCode(code, options),
+        ...readerCopyDeliveryHooks(),
+        onCreateMarkdownAnnotation: async draft => {
+            const created = await runMarkdownAnnotationAction('create', itemID, draft);
+            // Counted after the action resolves: a rejected annotation must not
+            // look like a produced one.
+            recordAnnotationCreated();
+            return created;
+        },
+        onUpdateMarkdownAnnotation: (annotationID, changes) => (
+            runMarkdownAnnotationAction(
+                'update',
+                itemID,
+                annotationID,
+                changes
+            )
+        ),
+        onDeleteMarkdownAnnotation: annotationID => (
+            runMarkdownAnnotationAction('delete', itemID, annotationID)
+        ),
+        onRetryMarkdownAnnotationSynchronization: annotationID => (
+            runMarkdownAnnotationAction(
+                'retrySynchronization',
+                itemID,
+                annotationID
+            )
+        ),
+        ...createReferenceServiceActions(
+            runtime.referenceImportService,
+            { getSourceItemID: () => itemID }
+        ),
+        onReadingPositionChange: anchor => saveReadingPosition(itemID, anchor),
+        zoteroNotes: createTabNotesBridge(() => itemID),
+        paperReferencesBridge: createTabPaperReferencesBridge(() => itemID),
+        ...createTabSideReaderActions(),
+    });
+    if (presentation.created) {
+        // The tab was created, which is the only definition of "opened" this
+        // module can be sure of: a same-session reopen reuses the tab and must not
+        // inflate the count.
+        recordReaderOpened(itemID);
+        void runtime.actionsTags?.openMarkdownSession({
+            sessionID: itemID,
+            sourceItemID: itemID,
+            entryPoint,
+        });
+    }
+    if (!importing && !forceRefresh
+        && !presentation.created
+        && presentation.model.status === 'loading') return;
+    if (!importing && !forceRefresh && isItemPreparing(itemID)) {
+        await adoptPreparedConversion(presentation, itemID);
+        return;
+    }
+    if (!importing && !presentation.created
+        && presentation.model.status !== 'error'
+        && !forceRefresh) return;
+
+    if (importing && !presentation.created) {
+        const saved = await presentation.view?.flushPendingCorrection?.();
+        if (saved === false || presentation.closed) return;
+    }
+    const previousResult = forceRefresh || importing
+        ? snapshotReadyResult(presentation.model)
+        : null;
+    if (forceRefresh || importing) markConversionActivity(itemID);
+    runtime.presenter.update(
+        presentation,
+        {
+            ...createConversionLoadingChanges(previousResult, runtimeTranslate), operation,
+            ...(importing ? { title: runtimeTranslate('importLLM.working') } : {}),
+        }
+    );
+    if (sdtReading) {
+        try {
+            await publishSDTReaderDocument(presentation, itemID, { forceRefresh });
+            return runtime.presenter.get(itemID);
+        }
+        catch (error) {
+            if (error?.code !== 'SDT_READER_UNAVAILABLE') {
+                publishConversionFailure(presentation, itemID, error, previousResult, { importing: false });
+                return;
+            }
+        }
+    }
+    const begun = runtime.conversionRuns.begin({
+        itemID,
+        owner: 'tab',
+        forceRefresh,
+        operation: sdtReading ? 'convert' : operation,
+        localOnly: localOnly || importing,
+    });
+    const unsubscribe = subscribeTabConversion(presentation, itemID, {
+        batchOwned: false,
+    });
+    try {
+        const result = await begun.run.promise;
+        await publishConversionResult(
+            presentation,
+            itemID,
+            result,
+            begun.run.signal
+        );
+    }
+    catch (error) {
+        if (presentation.closed) return;
+        if (importing && isCancellation(error)) {
+            if (previousResult) {
+                runtime.presenter.update(presentation, createConversionReadyChanges(previousResult));
+            }
+            else {
+                runtime.presenter.closeForSourceItem(itemID);
+            }
+            return;
+        }
+        if (begun.run.signal.aborted) return;
+        publishConversionFailure(presentation, itemID, error, previousResult, { importing });
+    }
+    finally {
+        unsubscribe();
+        clearConversionActivity(itemID);
+    }
+}
+
+async function computeSDTCacheKey(itemID, parserProfile = ZOTERO_SDT_PARSER_PROFILE_ID) {
+    if (!runtime.cache || !itemID || !Zotero.Items?.getAsync) return '';
+    try {
+        const item = await Zotero.Items.getAsync(itemID);
+        const filePath = await item?.getFilePathAsync?.();
+        if (!filePath) return '';
+        const bytes = await IOUtils.read(filePath);
+        return await createMarkdownCacheKey(bytes, { parserProfile });
+    }
+    catch {
+        return '';
+    }
+}
+
+async function readCachedSDTDocument(itemID, parserProfile = ZOTERO_SDT_PARSER_PROFILE_ID) {
+    if (!runtime.cache?.get) return null;
+    const cacheKey = await computeSDTCacheKey(itemID, parserProfile);
+    if (!cacheKey) return null;
+    const cached = await runtime.cache.get(cacheKey).catch(() => null);
+    if (!cached?.markdown) return null;
+    return {
+        ...cached,
+        itemID,
+        cacheKey,
+        parserProfile,
+    };
+}
+
+async function writeCachedSDTDocument(itemID, result) {
+    if (!runtime.cache?.put || typeof result?.markdown !== 'string' || !result.markdown.trim()) {
+        return '';
+    }
+    const parserProfile = validParserProfile(result.parserProfile)
+        ? result.parserProfile
+        : ZOTERO_SDT_PARSER_PROFILE_ID;
+    const cacheKey = result.cacheKey || await computeSDTCacheKey(itemID, parserProfile);
+    if (!cacheKey) return '';
+    try {
+        await runtime.cache.put(cacheKey, {
+            markdown: result.markdown,
+            assets: Array.isArray(result.assets) ? result.assets : [],
+            assetBasePath: result.assetBasePath || '',
+            ...(Array.isArray(result.sourceMap) ? { sourceMap: result.sourceMap } : {}),
+            ...(Array.isArray(result.chromeRanges) ? { chromeRanges: result.chromeRanges } : {}),
+            ...(result.figureMap ? { figureMap: result.figureMap } : {}),
+            parserProfile,
+        });
+        return cacheKey;
+    }
+    catch {
+        return '';
+    }
+}
+
+async function publishSDTReaderDocument(presentation, itemID, { forceRefresh = false } = {}) {
+    abortSDTReader(itemID);
+    const controller = createZoteroAbortController();
+    runtime.sdtReaderRuns.set(itemID, controller);
+    try {
+        if (!forceRefresh) {
+            const cached = await readCachedSDTDocument(itemID);
+            if (cached?.markdown) {
+                await publishConversionResult(
+                    presentation,
+                    itemID,
+                    cached,
+                    controller.signal
+                );
+                return;
+            }
+        }
+        let activeReader = Zotero.Reader?._readers?.find(r => r?.itemID === itemID);
+        if (!activeReader && typeof Zotero.Reader?.open === 'function') {
+            try {
+                activeReader = await Zotero.Reader.open(itemID);
+            } catch {}
+        }
+        const hasSDT = typeof Zotero.SDT?.getReader === 'function'
+            || typeof activeReader?._internalReader?.getSDTReader === 'function'
+            || Boolean(activeReader?._internalReader?._primarySDTView)
+            || Boolean(activeReader?._internalReader);
+        if (!runtime.sdtService || (!hasSDT && !activeReader)) {
+            throw Object.assign(new Error('Zotero Reading Mode is unavailable'), {
+                code: 'SDT_READER_UNAVAILABLE',
+            });
+        }
+        const result = await runtime.sdtService.convert(itemID, {
+            signal: controller.signal,
+            onProgress(progress) {
+                if (presentation.closed || controller.signal.aborted) return;
+                runtime.presenter?.update(presentation, {
+                    status: 'loading',
+                    operation: 'sdt-reader',
+                    progress: normalizeConversionProgress(progress),
+                });
+            },
+        });
+        const cachedKey = await writeCachedSDTDocument(itemID, {
+            ...result,
+            parserProfile: result?.parserProfile || ZOTERO_SDT_PARSER_PROFILE_ID,
+        });
+        const finalResult = cachedKey ? { ...result, cacheKey: result.cacheKey || cachedKey } : result;
+        await publishConversionResult(
+            presentation,
+            itemID,
+            finalResult,
+            controller.signal
+        );
+    }
+    catch (error) {
+        if (controller.signal.aborted || presentation.closed) return;
+        throw error;
+    }
+    finally {
+        if (runtime.sdtReaderRuns.get(itemID) === controller) {
+            runtime.sdtReaderRuns.delete(itemID);
+        }
+    }
+}
+
+function abortSDTReader(itemID) {
+    const controller = runtime.sdtReaderRuns.get(itemID);
+    if (!controller) return false;
+    runtime.sdtReaderRuns.delete(itemID);
+    controller.abort();
+    return true;
+}
+
+function releaseTabConversion(itemID, reason) {
+    if (runtime.conversionRuns?.get(itemID)?.operation === 'import-llm-cache') {
+        runtime.conversionRuns.release(itemID, 'tab');
+        return;
+    }
+    if (reason !== MARKDOWN_TAB_CLOSE_REASONS.SHUTDOWN
+        && runtime.conversionRuns?.isActive(itemID)) {
+        continueConversionInBackground(itemID);
+        return;
+    }
+    runtime.conversionRuns?.release(itemID, 'tab');
+}
+
+function continueConversionInBackground(itemID) {
+    if (runtime.conversionBatch?.isPreparing(itemID)
+        || backgroundContinuations.has(itemID)) {
+        runtime.conversionRuns.release(itemID, 'tab', { abortIfLast: false });
+        return;
+    }
+    const run = runtime.conversionRuns.get(itemID);
+    if (!run) {
+        runtime.conversionRuns.release(itemID, 'tab', { abortIfLast: false });
+        return;
+    }
+    runtime.conversionRuns.attach(itemID, 'background');
+    runtime.conversionRuns.release(itemID, 'tab', { abortIfLast: false });
+    ensureConversionProgress();
+    runtime.conversionProgress?.add(itemID, conversionItemTitle(itemID));
+    updateProgressRow(
+        runtime.conversionProgress,
+        itemID,
+        'processing',
+        conversionStageDetail(0, {}, runtimeTranslate)
+    );
+    runtime.conversionProgress?.setStatus(runtimeTranslate('batch.statusHint'));
+    runtime.conversionProgress?.open();
+    markConversionActivity(itemID);
+    const unsubscribe = runtime.conversionRuns.subscribe(itemID, event => {
+        if (event.type !== 'progress') return;
+        updateProgressRow(
+            runtime.conversionProgress,
+            itemID,
+            'processing',
+            conversionStageDetail(event.progress, event.state, runtimeTranslate)
+        );
+    });
+    backgroundContinuations.set(itemID, unsubscribe);
+    void run.promise.then(result => {
+        void rememberMarkdownReadiness(itemID, result)
+            .finally(() => clearConversionActivity(itemID));
+        updateProgressRow(
+            runtime.conversionProgress,
+            itemID,
+            'succeeded',
+            runtimeTranslate('batch.ready')
+        );
+    }, error => {
+        if (isCancellation(error)) {
+            clearConversionActivity(itemID);
+            runtime.conversionProgress?.remove(itemID);
+            return;
+        }
+        clearConversionActivity(itemID);
+        updateProgressRow(
+            runtime.conversionProgress,
+            itemID,
+            'failed',
+            userFacingError(error)
+        );
+        if (conversionNeedsSettings(error)) openMinerUPreferences(Zotero);
+    }).finally(() => {
+        unsubscribe();
+        backgroundContinuations.delete(itemID);
+        runtime.conversionRuns?.release(itemID, 'background', {
+            abortIfLast: false,
+            expectedSignal: run.signal,
+        });
+        runtime.cacheLifecycle?.retry();
+    });
+}
+
+function cancelBackgroundContinuations() {
+    cancelPreparation([...backgroundContinuations.keys()]);
+}
+
+function cancelPreparation(itemIDs) {
+    for (const itemID of itemIDs) {
+        cancelledPreparations.add(itemID);
+        runtime.conversionRuns?.abort(itemID, 'cancelled');
+        forceClearConversionActivity(itemID);
+    }
+}
+
+function conversionItemTitle(itemID) {
+    const item = Zotero.Items?.get?.(itemID);
+    const parentID = item?.parentItemID || item?.parentID;
+    const parent = item?.parentItem
+        || (parentID ? Zotero.Items?.get?.(parentID) : null);
+    const title = String(parent?.getDisplayTitle?.()
+        || item?.getDisplayTitle?.()
+        || '')
+        .replace(/[\u0000-\u001F\u007F]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!title) return 'PDF';
+    return title.length > 300 ? `${title.slice(0, 299)}…` : title;
+}
+
+function isItemPreparing(itemID) {
+    return runtime.conversionBatch?.isPreparing(itemID) === true
+        || runtime.conversionRuns?.isActive(itemID) === true;
+}
+
+async function adoptPreparedConversion(presentation, itemID) {
+    runtime.conversionRuns?.attach(itemID, 'tab');
+    const showQueue = () => {
+        const position = runtime.conversionBatch?.position(itemID);
+        if (!position || position.status !== 'queued' || presentation.closed) {
+            return false;
+        }
+        runtime.presenter?.update(presentation, {
+            ...createConversionLoadingChanges(null, runtimeTranslate),
+            batchOwned: true,
+            queueAhead: position.ahead,
+        });
+        return true;
+    };
+    showQueue();
+    const unsubscribeRun = subscribeTabConversion(presentation, itemID, {
+        batchOwned: true,
+    });
+    const stopQueue = watchBatchItem(itemID, () => {
+        if (presentation.closed) return;
+        showQueue();
+        runtime.conversionRuns?.attach(itemID, 'tab');
+    });
+    try {
+        const result = runtime.conversionBatch?.isPreparing(itemID)
+            ? await runtime.conversionBatch.wait(itemID)
+            : await runtime.conversionRuns.get(itemID)?.promise;
+        if (!result) return;
+        await publishConversionResult(presentation, itemID, result);
+    }
+    catch (error) {
+        if (isCancellation(error) || presentation.closed) return;
+        publishConversionFailure(presentation, itemID, error, null);
+    }
+    finally {
+        unsubscribeRun();
+        stopQueue();
+    }
+}
+
+function watchBatchItem(itemID, listener) {
+    let watchers = batchItemWatchers.get(itemID);
+    if (!watchers) {
+        watchers = new Set();
+        batchItemWatchers.set(itemID, watchers);
+    }
+    watchers.add(listener);
+    return () => {
+        watchers.delete(listener);
+        if (!watchers.size) batchItemWatchers.delete(itemID);
+    };
+}
+
+function notifyBatchItem(itemID) {
+    for (const listener of batchItemWatchers.get(itemID) || []) {
+        try {
+            listener();
+        }
+        catch {
+            // A closed reader must not stop the preparation queue.
+        }
+    }
+}
+
+function subscribeTabConversion(presentation, itemID, { batchOwned }) {
+    let progressivePublished = false;
+    return runtime.conversionRuns.subscribe(itemID, event => {
+        if (presentation.closed) return;
+        if (event.type === 'progress') {
+            const progress = normalizeConversionProgress(event.progress);
+            if (progress < CONVERSION_PROGRESS.COMPLETE) {
+                markConversionActivity(itemID);
+            }
+            if (progressivePublished) return;
+            runtime.presenter?.update(presentation, {
+                ...createConversionProgressChanges(progress, event.state),
+                batchOwned,
+                queueAhead: null,
+            });
+            return;
+        }
+        if (event.type !== 'progressive') return;
+        applyProgressiveFigureUpdate(presentation, event.event, {
+            updateDocument(_presentation, documentEvent) {
+                if (progressivePublished) return;
+                progressivePublished = true;
+                logFigureAssetSizes(
+                    `item ${itemID}: progressive`,
+                    documentEvent.document
+                );
+                runtime.presenter?.update(presentation, {
+                    ...documentEvent.document,
+                    status: 'ready',
+                    progress: 100,
+                    preserveContent: false,
+                    batchOwned,
+                    queueAhead: null,
+                    figureRestoration: { status: 'pending' },
+                    ...(documentEvent.pendingFigureAssets instanceof Map
+                        ? {
+                            pendingFigureAssets:
+                                documentEvent.pendingFigureAssets,
+                        }
+                        : {}),
+                });
+            },
+            showRestoredFigure(_presentation, figure) {
+                presentation.view.showRestoredFigure(figure);
+            },
+        });
+    });
+}
+
+async function executeItemConversion(itemID, {
+    controller,
+    signal,
+    forceRefresh,
+    operation = 'convert',
+    localOnly = false,
+    onProgress,
+    onProgressiveFigures,
+}) {
+    const scope = currentConversionScope();
+    const hostedScope = isMkteroProvider() && operation === 'convert' && !localOnly
+        ? runtime.hostedConversionScope : null;
+    const sharedScope = hostedScope?.current();
+    const assertScope = () => {
+        if (scope !== currentConversionScope()
+            || (hostedScope && sharedScope !== hostedScope.current())) {
+            throw Object.assign(new Error('The conversion account or provider changed'), {
+                code: 'MKTERO_QUOTA_ACCOUNT_CHANGED',
+            });
+        }
+    };
+    runtime.pdfIndexOperations.start(itemID, controller);
+    conversionFailures.delete(itemID);
+    let lastLoggedProgress = null;
+    debugMktero(
+        `Mktero: conversion started for item ${itemID} `
+        + `(force refresh: ${forceRefresh})`
+    );
+    try {
+        const imported = operation === 'import-llm-cache'
+            ? await runtime.importService.importLocal(itemID, { signal, onProgress })
+            : null;
+        const result = await runtime.service.convert(itemID, {
+            signal,
+            assertScope,
+            sharedScope,
+            retainSharedLease: true,
+            beforeCreate() {
+                assertScope();
+                const blocked = runtime.conversionBatch?.pausedScope(scope);
+                if (blocked) throw blocked;
+            },
+            forceRefresh,
+            localOnly: localOnly || Boolean(imported),
+            onProgress(progress, state) {
+                const normalizedProgress = normalizeConversionProgress(progress);
+                if (normalizedProgress !== lastLoggedProgress) {
+                    lastLoggedProgress = normalizedProgress;
+                    debugMktero(
+                        `Mktero: item ${itemID}: `
+                        + `${conversionProgressLog(
+                            normalizedProgress,
+                            Boolean(state?.resumingTask)
+                        )} `
+                        + `(${normalizedProgress}%)`
+                    );
+                }
+                onProgress(normalizedProgress, state);
+            },
+            onProgressiveFigures(event) {
+                if (!event || signal.aborted) return;
+                if (event.type === 'figure') {
+                    debugMktero(
+                        `Mktero: item ${itemID}: figure ${event.figure?.id} `
+                        + `${event.figure?.status}`
+                    );
+                    onProgressiveFigures(event);
+                    return;
+                }
+                noteProgressiveDocument(itemID, event);
+                onProgressiveFigures(event);
+            },
+        });
+        if (hostedScope && !result.cacheHit) assertScope();
+        if (imported) result.warnings = uniqueWarnings([
+            ...(result.warnings || []), ...(imported.warnings || []),
+        ]);
+        debugMktero(
+            result.cacheHit
+                ? `Mktero: item ${itemID}: completed from local cache`
+                : result.resumedTask
+                    ? `Mktero: item ${itemID}: completed from a resumed conversion task`
+                    : `Mktero: item ${itemID}: completed through a new conversion request`
+        );
+        return result;
+    }
+    catch (error) {
+        runtime.conversionBatch?.blockScope(error, scope, {
+            itemID, title: conversionItemTitle(itemID),
+        });
+        rememberConversionFailure(itemID, error);
+        throw error;
+    }
+    finally {
+        backgroundFigureRestorations.delete(itemID);
+        runtime.pdfIndexOperations.finish(itemID, controller);
+        runtime.cacheLifecycle?.retry();
+    }
+}
+
+function noteProgressiveDocument(itemID, event) {
+    if (!event || event.type !== 'document') return;
+    backgroundFigureRestorations.add(itemID);
+    if (event.figureInput) {
+        debugMktero(`Mktero: item ${itemID}: progressive figures started`);
+    }
+    if (!(event.figureInput && event.cacheKey && runtime.cache
+        && getMinerUCacheEnabled(Zotero))) {
+        return;
+    }
+    // The figure input holds the whole document IR; the raw MinerU result
+    // store already keeps what is needed to start the restoration again.
+    runtime.cache.put(event.cacheKey, event.document, {
+        figureRestoration: {
+            status: 'pending',
+            source: 'mineru-result-store',
+            completedFigureIds: [],
+        },
+    }).then(() => rememberMarkdownReadiness(itemID, {
+        cacheKey: event.cacheKey,
+        parserProfile: currentConversionParserProfile(),
+    })).catch(error => logMkteroError(error));
+}
+
+async function publishConversionResult(presentation, itemID, result, signal) {
+    if (!result || presentation.closed || signal?.aborted) return;
+    void rememberMarkdownReadiness(itemID, result);
+    if (result?.markdown) {
+        const extractedRefs = extractReferencesFromMarkdown(result.markdown);
+        void Promise.resolve().then(async () => {
+            if (presentation.closed || signal?.aborted) return;
+            const bridge = createTabPaperReferencesBridge(() => itemID);
+            const cached = await bridge.hydrateFromCache().catch(() => null);
+            if (cached || extractedRefs.length === 0) return;
+            if (presentation.closed || signal?.aborted) return;
+            await bridge.load({ markdown: result.markdown, signal }).catch(() => {});
+        });
+    }
+    const revisionResult = await attachRevisionSession(itemID, result, signal);
+    throwIfRevisionAborted(signal);
+    if (presentation.closed) return;
+    const positionedResult = await attachReadingPosition(revisionResult);
+    const readyResult = await attachCachedDocumentTranslation(
+        positionedResult,
+        signal
+    );
+    if (presentation.closed || signal?.aborted) return;
+    logFigureAssetSizes(`item ${itemID}: final`, readyResult);
+    const readyChanges = createConversionReadyChanges(
+        localizeConversionResult(readyResult, runtimeTranslate)
+    );
+    runtime.presenter?.update(
+        presentation,
+        {
+            ...readyChanges,
+            ...consumeSelectionRevealChanges(itemID, readyChanges),
+        }
+    );
+}
+
+function publishConversionFailure(presentation, itemID, error, previousResult, { importing = false } = {}) {
+    const localImport = importing || String(error?.code || '').startsWith('LLM_CACHE_');
+    if (error?.code === 'MKTERO_ACCOUNT_DISABLED') {
+        clearAccountSession(Zotero);
+    }
+    runtime.pendingSelectionReveals?.delete(itemID);
+    rememberConversionFailure(itemID, error);
+    if (presentation.closed) return;
+    debugMktero(
+        `Mktero: conversion failed for item ${itemID}: ${userFacingError(error)}`
+    );
+    logMkteroError(error);
+    if (conversionNeedsSettings(error)) openMinerUPreferences(Zotero);
+    runtime.presenter?.update(
+        presentation,
+        createConversionFailureChanges(
+            userFacingError(error),
+            previousResult,
+            runtimeTranslate,
+            {
+                errorAction: localImport
+                    ? 'local-import'
+                    : conversionNeedsSettings(error)
+                        ? 'open-settings'
+                        : null,
+            }
+        )
+    );
+}
+
+function conversionNeedsSettings(error) {
+    return error instanceof MinerUConfigurationError
+        || error instanceof MistralConfigurationError
+        || error instanceof MkteroSignInRequiredError
+        || error?.code === 'MINERU_API_KEY_INVALID'
+        || error?.code === 'MISTRAL_API_KEY_INVALID'
+        || error?.code === 'MISTRAL_API_KEY_REQUIRED'
+        || error?.code === 'MKTERO_SIGN_IN_REQUIRED'
+        || error?.code === 'MKTERO_ACCOUNT_DISABLED';
+}
+
+function prepareSelectedMarkdown(targets) {
+    if (!runtime.conversionBatch) return;
+    for (const target of targets || []) cancelledPreparations.delete(target.itemID);
+    ensureConversionProgress();
+    const summary = runtime.conversionBatch.enqueue(targets);
+    const paused = runtime.conversionBatch.pausedScope();
+    runtime.conversionProgress?.setPaused(Boolean(paused));
+    runtime.conversionProgress?.setStatus(paused ? userFacingError(paused) : batchStatusMessage(summary));
+    if (summary.accepted.length
+        || summary.skippedReady.length
+        || summary.skippedActive.length
+        || summary.skippedQueued.length) {
+        runtime.conversionProgress?.open();
+    }
+    refreshMarkdownReadinessColumn(Zotero);
+}
+
+function cancelQuotaRemaining() {
+    const cancelled = runtime.conversionBatch?.cancelRemaining() || [];
+    cancelPreparation(cancelled);
+    runtime.conversionProgress?.setPaused(false);
+    runtime.conversionProgress?.setStatus(runtimeTranslate('batch.quotaCancelled'));
+}
+
+async function resumeQuotaBatch() {
+    const scope = currentConversionScope();
+    if (!scope.startsWith('mktero:') || !runtime.conversionBatch?.pausedScope(scope)) return;
+    try {
+        const accessToken = await ensureAccountAccessToken();
+        if (scope !== currentConversionScope()) return;
+        const quota = await getMkteroConversionQuota({
+            apiBase: getAccountApiBase(Zotero),
+            accessToken,
+            fetchImpl: createWindowFetch(() => liveZoteroWindow(), {
+                fallback: globalThis.fetch?.bind(globalThis),
+            }),
+        });
+        if (scope !== currentConversionScope()) return;
+        // A zero remaining balance only blocks new documents. An item this
+        // account already converted is admitted without consuming quota, so
+        // refusing to resume here would strand work the service still serves.
+        // Resume anyway: the server re-pauses the scope when a new document is
+        // actually refused.
+        if (!quota) {
+            runtime.conversionProgress?.setStatus(runtimeTranslate('error.mkteroQuotaUnavailable'));
+            return;
+        }
+        const count = runtime.conversionBatch.resume(scope);
+        runtime.conversionProgress?.setPaused(Boolean(runtime.conversionBatch.pausedScope(scope)));
+        runtime.conversionProgress?.setStatus(quota.mode === 'enforce' && quota.remaining === 0
+            ? runtimeTranslate('batch.quotaResumeWithoutCapacity', { count })
+            : runtimeTranslate('batch.quotaResumed', { count }));
+    }
+    catch {
+        runtime.conversionProgress?.setStatus(runtimeTranslate('error.mkteroQuotaUnavailable'));
+    }
+}
+
+function ensureConversionProgress() {
+    if (runtime.conversionProgress || !runtime.conversionBatch) return;
+    runtime.conversionProgress = createZoteroConversionProgress({
+        zotero: Zotero,
+        services: typeof Services === 'undefined' ? null : Services,
+        title: runtimeTranslate('batch.windowTitle'),
+        resumeLabel: runtimeTranslate('batch.quotaResume'),
+        cancelRemainingLabel: runtimeTranslate('batch.quotaCancelRemaining'),
+        onResume: () => void resumeQuotaBatch(),
+        onCancelRemaining: () => cancelQuotaRemaining(),
+        onCancel: () => {
+            cancelPreparation(runtime.conversionBatch?.cancel() || []);
+            cancelBackgroundContinuations();
+        },
+    });
+    installProgressButtons();
+}
+
+function installProgressButtons() {
+    const windows = Zotero.getMainWindows?.()
+        || [Zotero.getMainWindow?.()].filter(Boolean);
+    for (const window of windows) installProgressButton(window);
+}
+
+function installProgressButton(window) {
+    if (!window || !runtime.conversionProgress) return;
+    disposeProgressButton(window);
+    const rootURI = runtime.rootURI || '';
+    const dispose = installZoteroConversionProgressButton({
+        zotero: Zotero,
+        window,
+        services: typeof Services === 'undefined' ? null : Services,
+        title: runtimeTranslate('batch.windowTitle'),
+        iconURL: `${rootURI}${rootURI.endsWith('/') ? '' : '/'}ui/icons/dinhtree-96.png`,
+    });
+    if (dispose) progressButtonDisposers.set(window, dispose);
+}
+
+function disposeProgressButton(window) {
+    progressButtonDisposers.get(window)?.();
+    progressButtonDisposers.delete(window);
+}
+
+function disposeProgressButtons() {
+    for (const window of [...progressButtonDisposers.keys()]) {
+        disposeProgressButton(window);
+    }
+}
+
+function ensureObsidianExportProgress() {
+    if (runtime.obsidianExportProgress) return runtime.obsidianExportProgress;
+    runtime.obsidianExportProgress = createZoteroConversionProgress({
+        zotero: Zotero,
+        services: typeof Services === 'undefined' ? null : Services,
+        title: runtimeTranslate('obsidianBatch.windowTitle'),
+        queueID: OBSIDIAN_EXPORT_QUEUE_ID,
+        onCancel: () => {
+            obsidianExportController?.abort();
+        },
+    });
+    if (runtime.obsidianExportProgress) installObsidianExportProgressButtons();
+    return runtime.obsidianExportProgress;
+}
+
+function installObsidianExportProgressButtons() {
+    const windows = Zotero.getMainWindows?.()
+        || [Zotero.getMainWindow?.()].filter(Boolean);
+    for (const window of windows) installObsidianExportProgressButton(window);
+}
+
+function installObsidianExportProgressButton(window) {
+    if (!window || !runtime.obsidianExportProgress) return;
+    disposeObsidianExportProgressButton(window);
+    const rootURI = runtime.rootURI || '';
+    const dispose = installZoteroConversionProgressButton({
+        zotero: Zotero,
+        window,
+        services: typeof Services === 'undefined' ? null : Services,
+        title: runtimeTranslate('obsidianBatch.windowTitle'),
+        iconURL: `${rootURI}${rootURI.endsWith('/') ? '' : '/'}ui/icons/dinhtree-96.png`,
+        queueID: OBSIDIAN_EXPORT_QUEUE_ID,
+    });
+    if (dispose) obsidianExportButtonDisposers.set(window, dispose);
+}
+
+function disposeObsidianExportProgressButton(window) {
+    obsidianExportButtonDisposers.get(window)?.();
+    obsidianExportButtonDisposers.delete(window);
+}
+
+function disposeObsidianExportProgressButtons() {
+    for (const window of [...obsidianExportButtonDisposers.keys()]) {
+        disposeObsidianExportProgressButton(window);
+    }
+}
+
+function abortObsidianExport() {
+    obsidianExportController?.abort();
+    runtime.obsidianExportProgress?.cancel();
+    disposeObsidianExportProgressButtons();
+}
+
+function ensureDocumentExportProgress() {
+    if (runtime.documentExportProgress) return runtime.documentExportProgress;
+    runtime.documentExportProgress = createZoteroConversionProgress({
+        zotero: Zotero,
+        services: typeof Services === 'undefined' ? null : Services,
+        title: runtimeTranslate('exportBatch.windowTitle'),
+        queueID: DOCUMENT_EXPORT_QUEUE_ID,
+        onCancel: () => {
+            documentExportController?.abort();
+        },
+    });
+    if (runtime.documentExportProgress) installDocumentExportProgressButtons();
+    return runtime.documentExportProgress;
+}
+
+function installDocumentExportProgressButtons() {
+    const windows = Zotero.getMainWindows?.()
+        || [Zotero.getMainWindow?.()].filter(Boolean);
+    for (const window of windows) installDocumentExportProgressButton(window);
+}
+
+function installDocumentExportProgressButton(window) {
+    if (!window || !runtime.documentExportProgress) return;
+    disposeDocumentExportProgressButton(window);
+    const rootURI = runtime.rootURI || '';
+    const dispose = installZoteroConversionProgressButton({
+        zotero: Zotero,
+        window,
+        services: typeof Services === 'undefined' ? null : Services,
+        title: runtimeTranslate('exportBatch.windowTitle'),
+        iconURL: `${rootURI}${rootURI.endsWith('/') ? '' : '/'}ui/icons/dinhtree-96.png`,
+        queueID: DOCUMENT_EXPORT_QUEUE_ID,
+    });
+    if (dispose) documentExportButtonDisposers.set(window, dispose);
+}
+
+function disposeDocumentExportProgressButton(window) {
+    documentExportButtonDisposers.get(window)?.();
+    documentExportButtonDisposers.delete(window);
+}
+
+function disposeDocumentExportProgressButtons() {
+    for (const window of [...documentExportButtonDisposers.keys()]) {
+        disposeDocumentExportProgressButton(window);
+    }
+}
+
+function abortDocumentExport() {
+    documentExportController?.abort();
+    runtime.documentExportProgress?.cancel();
+    disposeDocumentExportProgressButtons();
+}
+
+async function convertBatchItem(item, { signal, onProgress }) {
+    if (item.scope !== currentConversionScope()) {
+        const error = new Error('The conversion account or provider changed');
+        error.code = 'MKTERO_QUOTA_ACCOUNT_CHANGED';
+        throw error;
+    }
+    const begun = runtime.conversionRuns.begin({
+        itemID: item.itemID,
+        owner: 'batch',
+    });
+    const unsubscribe = runtime.conversionRuns.subscribe(item.itemID, event => {
+        if (event.type === 'progress') onProgress(event.progress, event.state);
+    });
+    const releaseBatch = () => {
+        runtime.conversionRuns?.release(item.itemID, 'batch', { expectedSignal: begun.run.signal });
+    };
+    signal.addEventListener('abort', releaseBatch, { once: true });
+    try {
+        return await begun.run.promise;
+    }
+    finally {
+        signal.removeEventListener('abort', releaseBatch);
+        unsubscribe();
+        runtime.conversionRuns?.release(item.itemID, 'batch', {
+            abortIfLast: false,
+            expectedSignal: begun.run.signal,
+        });
+    }
+}
+
+function handleBatchEvent(event) {
+    const item = event.item;
+    if (event.type === 'quota-blocked' && event.scope !== currentConversionScope()) return;
+    if (event.type === 'quota-blocked'
+        || ((event.type === 'paused' || event.type === 'blocked') && item)) ensureConversionProgress();
+    const progress = runtime.conversionProgress;
+    if (event.type === 'queued') {
+        markConversionActivity(item.itemID, { refresh: false });
+        progress?.add(item.itemID, item.title);
+        updateProgressRow(progress, item.itemID, 'queued', queueStatus(event.ahead));
+    }
+    else if (event.type === 'position' && item) {
+        updateProgressRow(progress, item.itemID, 'queued', queueStatus(event.ahead));
+    }
+    else if (event.type === 'started') {
+        updateProgressRow(
+            progress,
+            item.itemID,
+            'processing',
+            conversionStageDetail(0, {}, runtimeTranslate)
+        );
+    }
+    else if (event.type === 'progress') {
+        if (normalizeConversionProgress(event.progress) < CONVERSION_PROGRESS.COMPLETE) {
+            markConversionActivity(item.itemID);
+        }
+        updateProgressRow(
+            progress,
+            item.itemID,
+            'processing',
+            conversionStageDetail(event.progress, event.state, runtimeTranslate)
+        );
+    }
+    else if (event.type === 'succeeded') {
+        if (cancelledPreparations.has(item.itemID)) return;
+        void rememberMarkdownReadiness(item.itemID, event.result)
+            .finally(() => clearConversionActivity(item.itemID));
+        updateProgressRow(
+            progress,
+            item.itemID,
+            'succeeded',
+            runtimeTranslate('batch.ready')
+        );
+    }
+    else if (event.type === 'failed') {
+        clearConversionActivity(item.itemID);
+        updateProgressRow(
+            progress,
+            item.itemID,
+            'failed',
+            userFacingError(event.error)
+        );
+        if (conversionNeedsSettings(event.error)) {
+            openMinerUPreferences(Zotero);
+        }
+    }
+    else if (event.type === 'quota-blocked') {
+        progress?.setPaused(true);
+        progress?.setStatus(userFacingError(event.error));
+        progress?.open();
+    }
+    else if ((event.type === 'paused' || event.type === 'blocked') && item) {
+        progress?.add(item.itemID, item.title);
+        if (event.type === 'blocked'
+            && (event.error?.code === 'MKTERO_DAILY_LIMIT_EXCEEDED'
+                || event.error?.code === 'MKTERO_DAILY_SLOTS_RESERVED')) {
+            progress?.setPaused(true);
+            progress?.setStatus(userFacingError(event.error));
+            progress?.open();
+        }
+        updateProgressRow(progress, item.itemID, 'queued', runtimeTranslate('batch.quotaPaused'));
+        clearConversionActivity(item.itemID);
+    }
+    else if (event.type === 'blocked' && !item && conversionNeedsSettings(event.error)) {
+        openMinerUPreferences(Zotero);
+    }
+    else if (event.type === 'cancelled' || event.type === 'released') {
+        clearConversionActivity(item.itemID);
+        progress?.remove(item.itemID);
+    }
+    if (item) notifyBatchItem(item.itemID);
+}
+
+function updateProgressRow(progress, itemID, status, message) {
+    if (!progress?.statuses || !progress.update) return;
+    progress.update(itemID, progress.statuses[status], message);
+}
+
+function queueStatus(ahead) {
+    return ahead > 0
+        ? runtimeTranslate('batch.queueAhead', { count: ahead })
+        : runtimeTranslate('batch.queued');
+}
+
+function batchStatusMessage(summary) {
+    const parts = [runtimeTranslate('batch.statusHint')];
+    if (summary.skippedReady.length) {
+        parts.push(runtimeTranslate('batch.skippedReady', {
+            count: summary.skippedReady.length,
+        }));
+    }
+    const preparing = summary.skippedActive.length + summary.skippedQueued.length;
+    if (preparing) {
+        parts.push(runtimeTranslate('batch.skippedActive', { count: preparing }));
+    }
+    return parts.join(' ');
+}
+
+function itemHasReadableMarkdown(itemID) {
+    return itemHasReadableMarkdownItem(Zotero.Items?.get?.(itemID));
+}
+
+function importedPDFStamp(item) {
+    const filePath = item?.getFilePath?.();
+    if (typeof filePath !== 'string' || !filePath) return null;
+    const file = Zotero.File?.pathToFile?.(filePath);
+    if (!file?.exists?.() || !file.isFile()) return null;
+    return `${filePath}:${file.fileSize}:${file.lastModifiedTime}`;
+}
+
+function itemHasReadableMarkdownItem(item, { verify = false } = {}) {
+    const targets = item?.isRegularItem?.()
+        ? resolvePDFCandidates(Zotero, [item]).map(target => target.item)
+        : [item];
+    if (!verify && targets.some(target => {
+        if (!target) return false;
+        const live = runtime.presenter?.get(target.id)?.model;
+        if (live?.status === 'ready' && live.renderMode !== 'html') return true;
+        return Boolean(
+            runtime.sdtService
+            && target.isPDFAttachment?.()
+            && (typeof Zotero?.SDT?.getReader === 'function'
+                || Zotero?.Reader?._readers?.some?.(
+                    r => r?.itemID === target.id && r?._internalReader
+                ))
+        );
+    })) {
+        return true;
+    }
+    if (!getMinerUCacheEnabled(Zotero)) return false;
+    return targets.some(target => {
+        const importedKey = runtime.importReadiness?.cacheKeyFor(target, { verify });
+        if (importedKey !== undefined) return Boolean(importedKey);
+        return runtime.readiness?.isReady(target, currentConversionParserProfile()) === true;
+    });
+}
+
+function markConversionActivity(itemID, { refresh = true } = {}) {
+    if (cancelledPreparations.has(itemID)) return false;
+    const identity = conversionActivityIdentity(itemID);
+    if (!identity) return false;
+    const changed = runtime.conversionActivity?.mark(identity) === true;
+    if (changed && refresh) refreshMarkdownReadinessColumn(Zotero);
+    return changed;
+}
+
+function clearConversionActivity(itemID) {
+    if (isItemPreparing(itemID)) return false;
+    return forceClearConversionActivity(itemID);
+}
+
+function forceClearConversionActivity(itemID) {
+    const identity = conversionActivityIdentity(itemID);
+    if (!identity) return false;
+    const changed = runtime.conversionActivity?.clear(identity) === true;
+    if (changed) refreshMarkdownReadinessColumn(Zotero);
+    return changed;
+}
+
+function conversionActivityIdentity(itemID) {
+    const item = Zotero.Items?.get?.(itemID);
+    return resolveMarkdownReadinessIdentity(readinessItem(item));
+}
+
+function isCancellation(error) {
+    return error?.name === 'AbortError'
+        || error?.code === 'ABORT_ERR'
+        || error?.code === 'MKTERO_CONVERSION_REPLACED';
+}
+
+async function openSavedMarkdownNote(noteID) {
+    if (!runtime.savedMarkdownStore?.readManifest) {
+        throw new Error('Saved Markdown notes are unavailable');
+    }
+    const header = await runtime.savedMarkdownStore.readManifest(noteID);
+    if (!header?.manifest) {
+        throw new Error('The selected note is not a Mktero saved Markdown note');
+    }
+    let sourceItem = null;
+    try {
+        sourceItem = await resolveZoteroSavedMarkdownSourceItem(
+            Zotero,
+            header.manifest
+        );
+    }
+    catch (error) {
+        logMkteroError(error);
+    }
+    const presentation = runtime.presenter.open(noteID, {
+        sourceItemID: sourceItem?.id ?? null,
+        onClose: () => {
+            abortDocumentTranslations(noteID);
+            runtime.citationPresenter?.closeForItem(sourceItem?.id);
+            runtime.cacheLifecycle?.retry();
+        },
+        onReportProblem: reportProblemForItem(sourceItem?.id ?? null),
+        ...createSavedMarkdownActions(noteID, sourceItem),
+    });
+    try {
+        const result = localizeConversionResult(
+            await runtime.service.openSaved(noteID),
+            runtimeTranslate
+        );
+        runtime.presenter.update(presentation, {
+            ...result,
+            itemID: result.sourceItemID,
+            documentID: noteID,
+            status: 'ready',
+            progress: 100,
+            preserveContent: false,
+            resumingTask: false,
+            error: '',
+        });
+    }
+    catch (error) {
+        if (presentation.created || presentation.model.status !== 'ready') {
+            runtime.presenter.update(presentation, {
+                status: 'error',
+                error: localizeConversionError(error, runtimeTranslate),
+                progress: 0,
+                preserveContent: false,
+                resumingTask: false,
+            });
+        }
+        throw error;
+    }
+    return runtime.presenter.get(noteID);
+}
+
+function createSavedMarkdownActions(noteID, sourceItem) {
+    const currentSourceItemID = () => runtime.presenter?.get(noteID)?.model
+        ?.sourceItemID
+        ?? sourceItem?.id
+        ?? null;
+    const withSource = callback => (...args) => {
+        const sourceItemID = currentSourceItemID();
+        if (!sourceItemID) throw new Error('The source PDF is unavailable');
+        return callback(sourceItemID, ...args);
+    };
+    return {
+        onOpenCitationGraph: sourceItem
+            ? () => openCitationGraph(sourceItem.id)
+            : null,
+        onReparse: sourceItem
+            ? () => requestItemReparse(sourceItem.id, 'saved-note')
+            : null,
+        onSaveSnapshot: sourceItem
+            ? () => saveSnapshotForSavedNote(noteID, sourceItem.id)
+            : null,
+        onExportMarkdown: options => exportMarkdownForDocument(noteID, options),
+        onExportObsidian: options => exportObsidianForDocument(noteID, options),
+        onExportEpub: options => exportEpubForDocument(noteID, options),
+        onOpenAnnotationInPDF: withSource((itemID, annotationID) => (
+            runAnnotationAction('openInPDF', itemID, annotationID)
+        )),
+        onOpenSourceInPDF: withSource((itemID, location) => (
+            openSourceInPDF(itemID, location)
+        )),
+        onRenderSourcePeek: withSource((itemID, location, options) => (
+            runtime.sourcePeekRenderer?.render(itemID, location, options)
+        )),
+        onDisposeSourcePeek: () => {
+            const sourceItemID = currentSourceItemID();
+            if (!sourceItemID) return undefined;
+            return runtime.sourcePeekRenderer?.dispose(sourceItemID);
+        },
+        onCopySourcedMarkdown: withSource((itemID, target) => (
+            copySourcedMarkdown(itemID, target)
+        )),
+        onCopyCode: (code, options) => copyCode(code, options),
+        ...readerCopyDeliveryHooks(),
+        onTranslateSelection: ({ text, onTextDelta } = {}) => (
+            translateSelection(noteID, { text, onTextDelta })
+        ),
+        onCancelSelectionTranslation: () => cancelSelectionTranslation(noteID),
+        shouldAutoTranslateSelection: () => isAutoSelectionTranslationEnabled(),
+        onCopySelectionTranslation: text => copyCode(text),
+        onChangeAnnotationColor: withSource((itemID, annotationID, color) => (
+            runAnnotationAction('changeColor', itemID, annotationID, color)
+        )),
+        onUpdateAnnotationComment: withSource((itemID, annotationID, comment) => (
+            runAnnotationAction('updateComment', itemID, annotationID, comment)
+        )),
+        onDeleteAnnotation: withSource((itemID, annotationID) => (
+            runAnnotationAction('deleteAnnotation', itemID, annotationID)
+        )),
+        onCreateMarkdownAnnotation: withSource((itemID, draft) => (
+            runMarkdownAnnotationAction('create', itemID, draft)
+        )),
+        onUpdateMarkdownAnnotation: withSource((itemID, annotationID, changes) => (
+            runMarkdownAnnotationAction(
+                'update',
+                itemID,
+                annotationID,
+                changes
+            )
+        )),
+        onDeleteMarkdownAnnotation: withSource((itemID, annotationID) => (
+            runMarkdownAnnotationAction('delete', itemID, annotationID)
+        )),
+        onRetryMarkdownAnnotationSynchronization: withSource(
+            (itemID, annotationID) => (
+                runMarkdownAnnotationAction(
+                    'retrySynchronization',
+                    itemID,
+                    annotationID
+                )
+            )
+        ),
+        ...createReferenceServiceActions(
+            runtime.referenceImportService,
+            { getSourceItemID: currentSourceItemID }
+        ),
+        zoteroNotes: createTabNotesBridge(currentSourceItemID),
+        paperReferencesBridge: createTabPaperReferencesBridge(currentSourceItemID),
+        ...createTabSideReaderActions(),
+    };
+}
+
+function createTabPaperReferencesBridge(getAttachmentID) {
+    async function resolveTargetMetadata() {
+        const id = getAttachmentID?.();
+        if (!id) return null;
+        const item = await Zotero.Items?.getAsync?.(id);
+        const parent = item?.isAttachment?.()
+            ? (item.parentItem || (item.parentItemID ? await Zotero.Items.getAsync(item.parentItemID) : null))
+            : item;
+        const target = parent || item;
+        const rawDOI = String(target?.getField?.('DOI') || '').trim();
+        const rawExtra = String(target?.getField?.('extra') || '').trim();
+        const { doi, arxivID } = extractCitationIdentifiers({ doi: rawDOI, extra: rawExtra });
+        const title = String(
+            target?.getDisplayTitle?.()
+            || target?.getField?.('title')
+            || ''
+        ).trim();
+        const yearMatch = /\b((?:18|19|20)\d{2})\b/.exec(String(target?.getField?.('date') || ''));
+        const year = yearMatch ? Number(yearMatch[1]) : 0;
+        const authors = (target?.getCreators?.() || [])
+            .map(c => c?.lastName || [c?.lastName, c?.firstName].filter(Boolean).join(', '))
+            .filter(Boolean);
+        return { itemID: id, doi, arxivID, title, authors, year };
+    }
+
+    return {
+        async hydrateFromCache() {
+            const service = runtime.paperReferencesService;
+            if (!service?.hydrateFromCache) return null;
+            const meta = await resolveTargetMetadata();
+            if (!meta) return null;
+            return service.hydrateFromCache(meta);
+        },
+        async load({ markdown = '', forceRefresh = false, signal } = {}) {
+            const service = runtime.paperReferencesService;
+            if (!service) return { references: [], citedBy: [], providers: { active: [] } };
+            const meta = await resolveTargetMetadata();
+            if (!meta) return { references: [], citedBy: [], providers: { active: [] } };
+            return service.loadPaperCitations({
+                ...meta,
+                markdown,
+                forceRefresh,
+                signal,
+            });
+        },
+        async getStatus(reference, options = {}) {
+            const importService = runtime.referenceImportService;
+            if (!importService) return null;
+            return importService.getStatus(reference, options);
+        },
+        async searchMetadata(reference, options = {}) {
+            const importService = runtime.referenceImportService;
+            if (!importService) return { status: 'unresolved', candidates: [] };
+            return importService.searchReferenceMetadata(reference, options);
+        },
+        async importReference(reference, options = {}) {
+            const importService = runtime.referenceImportService;
+            if (!importService) throw new Error('Reference import service unavailable');
+            const id = getAttachmentID?.();
+            return importService.importReference(reference, {
+                ...options,
+                sourceItemID: options.sourceItemID ?? id,
+            });
+        },
+        async openMatch(match) {
+            return runtime.referenceImportService?.openMatch(match);
+        },
+        async getDefaultLibraryID() {
+            const id = getAttachmentID?.();
+            const libs = await runtime.referenceImportService?.listTargetLibraries(id);
+            return libs?.defaultLibraryID ?? null;
+        },
+    };
+}
+
+function normalizeSideReaderPath(path) {
+    return String(path || '')
+        .replace(/\\/gu, '/')
+        .replace(/^\.\//u, '')
+        .replace(/^\/+/u, '');
+}
+
+function resolveSideReaderPath(basePath, relativePath) {
+    const cleanRel = normalizeSideReaderPath(relativePath);
+    if (!basePath) return cleanRel;
+    const cleanBase = normalizeSideReaderPath(basePath).replace(/\/+$/u, '');
+    return cleanBase ? `${cleanBase}/${cleanRel}` : cleanRel;
+}
+
+function createTabSideReaderActions() {
+    const resolveTarget = async (match, { signal } = {}) => {
+        let candidateID = match?.attachmentID || match?.itemID || null;
+        let resolvedNodeItemID = match?.itemID || null;
+        let resolvedNodeLibraryID = match?.libraryID ?? null;
+        let preResolvedAttachment = null;
+        if (!candidateID && match?.externalEntry) {
+            const rescued = await resolveCitationNodeInZotero(match.externalEntry, { signal });
+            if (rescued?.itemID) {
+                resolvedNodeItemID = rescued.itemID;
+                resolvedNodeLibraryID = rescued.libraryID ?? null;
+                candidateID = rescued.attachment?.id || rescued.itemID;
+                preResolvedAttachment = rescued.attachment || null;
+            }
+        }
+        if (!candidateID || !Zotero.Items?.getAsync) {
+            return {
+                meta: {
+                    title: String(match?.title || '').trim(),
+                    hasPDF: false,
+                    attachmentID: null,
+                },
+                attachment: null,
+                resolvedItemID: null,
+                resolvedLibraryID: null,
+            };
+        }
+        const item = await Zotero.Items.getAsync(candidateID).catch(() => null);
+        if (!item) {
+            return {
+                meta: {
+                    title: String(match?.title || '').trim(),
+                    hasPDF: false,
+                    attachmentID: null,
+                },
+                attachment: null,
+                resolvedItemID: null,
+                resolvedLibraryID: null,
+            };
+        }
+        let parent = null;
+        let attachment = preResolvedAttachment;
+        if (item.isAttachment?.()) {
+            parent = item.parentItem
+                || (item.parentItemID
+                    ? await Zotero.Items.getAsync(item.parentItemID).catch(() => null)
+                    : null);
+            if (!attachment && item.isPDFAttachment?.()) attachment = item;
+        }
+        else {
+            parent = item;
+            if (!attachment) {
+                attachment = await item.getBestAttachment?.().catch(() => null);
+                if (attachment && !attachment.isPDFAttachment?.()) attachment = null;
+            }
+            if (!attachment) {
+                attachment = await findCitationPaperPDFAttachment(Zotero, {
+                    itemID: item.id,
+                    libraryID: item.libraryID,
+                    title: String(item.getField?.('title') || match?.title || '').trim(),
+                    doi: String(item.getField?.('DOI') || '').trim(),
+                    attachmentIDs: typeof item.getAttachments === 'function'
+                        ? item.getAttachments()
+                        : [],
+                }).catch(() => null);
+            }
+        }
+        const target = parent || item;
+        resolvedNodeItemID = target?.id ?? resolvedNodeItemID;
+        resolvedNodeLibraryID = target?.libraryID ?? resolvedNodeLibraryID;
+        const creators = (target?.getCreators?.() || [])
+            .map(c => c?.lastName || [c?.firstName, c?.lastName].filter(Boolean).join(' '))
+            .filter(Boolean);
+        const yearMatch = /\b((?:18|19|20)\d{2})\b/.exec(String(target?.getField?.('date') || ''));
+        const venue = String(
+            target?.getField?.('publicationTitle')
+            || target?.getField?.('journalAbbreviation')
+            || target?.getField?.('proceedingsTitle')
+            || target?.getField?.('bookTitle')
+            || target?.getField?.('publisher')
+            || ''
+        ).trim();
+        const abstractNote = String(target?.getField?.('abstractNote') || '').trim();
+        const title = String(
+            target?.getDisplayTitle?.()
+            || target?.getField?.('title')
+            || match?.title
+            || ''
+        ).trim();
+        return {
+            meta: {
+                title,
+                creators,
+                year: yearMatch ? yearMatch[1] : '',
+                venue,
+                abstractNote,
+                attachmentID: attachment?.id || null,
+                hasPDF: Boolean(attachment?.id),
+            },
+            attachment,
+            resolvedItemID: resolvedNodeItemID || target?.id || null,
+            resolvedLibraryID: resolvedNodeLibraryID ?? target?.libraryID ?? null,
+        };
+    };
+
+    return {
+        onLoadSideReader: async (match, { signal, onMetadata } = {}) => {
+            const initialID = match?.attachmentID || match?.itemID;
+            let resolved = null;
+            if (initialID || match?.externalEntry) {
+                resolved = await resolveTarget(match, { signal });
+            }
+            if (!resolved?.resolvedItemID && !resolved?.attachment?.id) {
+                const ext = match?.externalEntry || match || {};
+                const meta = {
+                    title: String(ext.title || '').trim(),
+                    authors: ext.authors || [],
+                    year: ext.year || '',
+                    venue: ext.venue || '',
+                    abstractNote: ext.abstract || ext.abstractNote || '',
+                    citationCount: Number.isSafeInteger(ext.citationCount) ? ext.citationCount : null,
+                    doi: ext.identifiers?.doi || ext.doi || '',
+                    identifiers: ext.identifiers || {},
+                    attachmentID: null,
+                    hasPDF: false,
+                };
+                onMetadata?.(meta);
+                return {
+                    meta,
+                    markdown: '',
+                    resolveImageURL: null,
+                    pageCount: 0,
+                    renderPDFPage: null,
+                    resolvedItemID: null,
+                    resolvedLibraryID: null,
+                    cleanup: () => {},
+                };
+            }
+            const { meta, attachment, resolvedItemID, resolvedLibraryID } = resolved;
+            onMetadata?.(meta);
+            if (signal?.aborted || !attachment?.id) {
+                return {
+                    meta,
+                    markdown: '',
+                    resolveImageURL: null,
+                    pageCount: 0,
+                    renderPDFPage: null,
+                    resolvedItemID: resolvedItemID || null,
+                    resolvedLibraryID: resolvedLibraryID ?? null,
+                    cleanup: () => {},
+                };
+            }
+            const sideCanvasEnv = () => {
+                const win = Zotero.getMainWindow?.();
+                const doc = win?.document;
+                if (!doc) return {};
+                return {
+                    ownerDocument: doc,
+                    createCanvas: (w, h) => {
+                        const canvas = doc.createElementNS
+                            ? doc.createElementNS('http://www.w3.org/1999/xhtml', 'canvas')
+                            : doc.createElement('canvas');
+                        canvas.width = w;
+                        canvas.height = h;
+                        return canvas;
+                    },
+                };
+            };
+            const pageCountPromise = runtime.sourcePeekRenderer?.getPageCount
+                ? runtime.sourcePeekRenderer.getPageCount(attachment.id, {
+                    ...sideCanvasEnv(),
+                    signal,
+                }).catch(() => 0)
+                : Promise.resolve(0);
+            let docResult = await readCachedSDTDocument(attachment.id).catch(() => null);
+            if (!docResult?.markdown && typeof runtime.extractor?.readCached === 'function') {
+                docResult = await runtime.extractor.readCached(attachment.id).catch(() => null);
+            }
+            const canReadSDTWithoutOpeningTab = typeof Zotero.SDT?.getReader === 'function'
+                || Boolean(Zotero.Reader?._readers?.some?.(r => r?.itemID === attachment.id));
+            if (!docResult?.markdown
+                && canReadSDTWithoutOpeningTab
+                && typeof runtime.sdtService?.convert === 'function') {
+                docResult = await runtime.sdtService.convert(attachment.id, { signal }).catch(err => {
+                    if (err?.name === 'AbortError' || signal?.aborted) throw err;
+                    return null;
+                });
+                if (docResult?.markdown) {
+                    void writeCachedSDTDocument(attachment.id, docResult);
+                }
+            }
+            if (!docResult?.markdown && !signal?.aborted) {
+                try {
+                    const fallbackService = new MarkdownDocumentService({
+                        extractor: new ZoteroDocumentExtractor(Zotero),
+                        translate: runtimeTranslate,
+                    });
+                    docResult = await fallbackService.convert(attachment.id, { signal });
+                }
+                catch (err) {
+                    if (err?.name === 'AbortError' || signal?.aborted) throw err;
+                }
+            }
+            const pageCount = await pageCountPromise;
+            if (signal?.aborted) {
+                return { meta, markdown: '', resolveImageURL: null, pageCount: 0, renderPDFPage: null, cleanup: () => {} };
+            }
+            const win = Zotero.getMainWindow?.() || globalThis;
+            const URLAPI = win.URL || globalThis.URL;
+            const BlobType = win.Blob || globalThis.Blob;
+            const assetURLs = new Map();
+            for (const asset of docResult?.assets || []) {
+                if (!asset?.path || !asset?.mimeType || !asset?.data) continue;
+                try {
+                    const url = URLAPI.createObjectURL(
+                        new BlobType([asset.data], { type: asset.mimeType })
+                    );
+                    assetURLs.set(normalizeSideReaderPath(asset.path), url);
+                }
+                catch {
+                    // Ignore asset URL failures inside side reader
+                }
+            }
+            const assetBasePath = docResult?.assetBasePath || '';
+            const resolveImageURL = src => {
+                const raw = String(src || '').trim();
+                if (!raw || /^[a-z][a-z0-9+.-]*:/iu.test(raw) || raw.startsWith('/')) {
+                    return null;
+                }
+                let decoded = raw;
+                try { decoded = decodeURIComponent(raw); } catch {}
+                return assetURLs.get(resolveSideReaderPath(assetBasePath, decoded))
+                    || assetURLs.get(normalizeSideReaderPath(decoded))
+                    || null;
+            };
+            const renderPDFPage = runtime.sourcePeekRenderer?.renderPage
+                ? (pageIndex, opts = {}) => runtime.sourcePeekRenderer.renderPage(
+                    attachment.id,
+                    pageIndex,
+                    { ...sideCanvasEnv(), ...opts }
+                )
+                : null;
+            const cleanup = () => {
+                for (const url of assetURLs.values()) {
+                    try { URLAPI.revokeObjectURL(url); } catch {}
+                }
+                assetURLs.clear();
+            };
+            return {
+                meta,
+                markdown: docResult?.markdown || '',
+                resolveImageURL,
+                pageCount,
+                renderPDFPage,
+                resolvedItemID: resolvedItemID || null,
+                resolvedLibraryID: resolvedLibraryID ?? null,
+                cleanup,
+            };
+        },
+        onOpenMatchFullTab: async match => {
+            const { attachment } = await resolveTarget(match);
+            if (attachment?.id) {
+                await openItemAsSDTMarkdown(attachment.id, { entryPoint: 'side-reader' });
+                return;
+            }
+            await runtime.referenceImportService?.openMatch(match);
+        },
+        onOpenMatchPDF: async match => {
+            const { attachment } = await resolveTarget(match);
+            if (attachment?.id && typeof Zotero.Reader?.open === 'function') {
+                await Zotero.Reader.open(attachment.id);
+                return;
+            }
+            await runtime.referenceImportService?.openMatch(match);
+        },
+        bookFetchers: () => detectBookFetchers(Zotero),
+        onFetchBook: async (provider, refOrNode) => fetchBookWithPlugin(provider, refOrNode),
+    };
+}
+
+async function fetchBookWithPlugin(provider, refOrNode) {
+    const itemID = refOrNode?.itemID || null;
+    if (provider === 'lgfetcher') {
+        return triggerLGFetcher({ zotero: Zotero, itemID });
+    }
+    return triggerZLibrary({
+        zotero: Zotero,
+        itemID,
+        isbn: refOrNode?.identifiers?.isbn || refOrNode?.isbn || '',
+        title: refOrNode?.title || '',
+        authors: refOrNode?.authors || [],
+    });
+}
+
+// The notes column of one Mktero tab: the current paper's child notes and
+// same-library standalone notes, through runtime.zoteroNotes. `getAttachmentID`
+// is read on every call because a saved snapshot learns its source PDF after
+// it opens.
+function createTabNotesBridge(getAttachmentID) {
+    const notes = runtime.zoteroNotes;
+    if (!notes) return null;
+    const attachmentID = () => {
+        const id = getAttachmentID();
+        if (!id) throw new Error('The source PDF is unavailable');
+        return id;
+    };
+    const logged = action => async (...args) => {
+        try {
+            return await action(...args);
+        }
+        catch (error) {
+            if (!isExpectedNoteRefusal(error)) logMkteroError(error);
+            throw error;
+        }
+    };
+    return {
+        async list() {
+            const id = getAttachmentID();
+            if (!id) {
+                return {
+                    status: 'unavailable',
+                    notes: [],
+                    editable: false,
+                    canCreateItemNote: false,
+                    canCreateStandaloneNote: false,
+                    annotationCount: 0,
+                };
+            }
+            return notes.list(id);
+        },
+        canHostEditor: context => notes.canHostEditor(context),
+        mountEditor: logged((container, options = {}) => notes.mountEditor(container, {
+            ...options,
+            attachmentID: attachmentID(),
+        })),
+        openInWindow: logged((options = {}) => notes.openInWindow({
+            ...options,
+            attachmentID: attachmentID(),
+        })),
+        createFromAnnotations: logged((options = {}) => (
+            notes.createFromAnnotations(attachmentID(), options)
+        )),
+        showInLibrary: logged(options => notes.showInLibrary(options)),
+        moveToTrash: logged(options => notes.moveToTrash(options)),
+        // The Zotero annotations behind one annotation of the reader: every
+        // page part of a cross-page highlight, or the PDF annotation a local
+        // highlight became once it synchronized.
+        annotationsForNote: logged(async annotationIDs => {
+            const itemID = attachmentID();
+            const keys = [];
+            for (const annotationID of annotationIDs || []) {
+                const id = String(annotationID || '');
+                if (isLocalMarkdownAnnotationID(id)) {
+                    const parts = runtime.localAnnotations
+                        ?.synchronizedAnnotationIDs(itemID, id);
+                    if (!parts?.length) {
+                        throw noteBridgeError(
+                            NOTE_ANNOTATION_NOT_IN_PDF,
+                            'The annotation has not reached the PDF yet'
+                        );
+                    }
+                    keys.push(...parts);
+                    continue;
+                }
+                const members = runtime.annotationGroups
+                    ? await runtime.annotationGroups.membersOf(itemID, id)
+                    : [id];
+                keys.push(...(members?.length ? members : [id]));
+            }
+            return notes.annotationsForNote(itemID, keys);
+        }),
+        // A Markdown selection placed in the PDF, as the unsaved highlight the
+        // Zotero reader sends to a note. Nothing is saved to the PDF.
+        selectionForNote: logged(async draft => {
+            const itemID = attachmentID();
+            const located = await runtime.annotationActions.locateSelection(
+                itemID,
+                draft
+            );
+            if (!located?.parts?.length) {
+                throw noteBridgeError(
+                    NOTE_SELECTION_NOT_LOCATED,
+                    'The selection could not be located in the PDF'
+                );
+            }
+            return selectionPartsToNoteAnnotations(located.parts, itemID);
+        }),
+        observe: listener => notes.observe(listener),
+    };
+}
+
+function isExpectedNoteRefusal(error) {
+    return [
+        'MKTERO_NOTE_EDITOR_UNAVAILABLE',
+        'MKTERO_NOTE_ANNOTATION_NOT_IN_PDF',
+        'MKTERO_NOTE_SELECTION_NOT_LOCATED',
+        'MKTERO_NOTE_NO_PARENT_ITEM',
+        'MKTERO_PDF_TEXT_NOT_FOUND',
+        'MKTERO_PDF_TEXT_AMBIGUOUS',
+    ].includes(error?.code);
+}
+
+async function saveSnapshotForItem(itemID) {
+    const presentation = runtime.presenter?.get(itemID);
+    return saveSnapshotForModel(itemID, presentation?.model);
+}
+
+async function exportMarkdownForDocument(documentID, options) {
+    const presentation = runtime.presenter?.get(documentID);
+    return exportMarkdownForModel(presentation?.model, options);
+}
+
+async function exportObsidianForDocument(documentID, options) {
+    const presentation = runtime.presenter?.get(documentID);
+    return exportObsidianForModel(
+        presentation?.model,
+        options,
+        documentID
+    );
+}
+
+async function exportEpubForDocument(documentID, options) {
+    const presentation = runtime.presenter?.get(documentID);
+    return exportEpubForModel(presentation?.model, options);
+}
+
+async function readRevisionSnapshot({ itemID, cacheKey, signal, throwOnReadError = false }) {
+    if (!runtime.revisionStore) return null;
+    throwIfRevisionAborted(signal);
+    try {
+        const saved = await runtime.revisionStore.load(cacheKey);
+        throwIfRevisionAborted(signal);
+        if (!saved) return null;
+        const entry = await replaceRevisionSession(itemID, saved.base, {
+            signal,
+        });
+        throwIfRevisionAborted(signal);
+        return { ...entry.session.snapshot(), itemID };
+    }
+    catch (error) {
+        if (signal?.aborted || error?.name === 'AbortError' || throwOnReadError) throw error;
+        // Unreadable corrections must not block the OCR result. The revision
+        // session reports them when the document attaches its corrections.
+        if (!isInvalidMarkdownRevisionError(error)) logMkteroError(error);
+        return null;
+    }
+}
+
+async function attachReadingPosition(result) {
+    if (!runtime.readingPositions
+        || typeof result?.sourceHash !== 'string'
+        || typeof result?.cacheKey !== 'string'
+        || typeof result?.markdown !== 'string') {
+        return result;
+    }
+    try {
+        const record = await runtime.readingPositions.load(
+            result.sourceHash,
+            result.cacheKey
+        );
+        if (!record?.anchor) return result;
+        return {
+            ...result,
+            restoreReadingOffset: resolveMarkdownReadingPosition(
+                result.markdown,
+                record.anchor
+            ),
+        };
+    }
+    catch (error) {
+        logMkteroError(error);
+        return result;
+    }
+}
+
+// logReadingActivityState writes the counter's current contents to the diagnostic
+// log so a manual test can see whether an action was counted and what the next
+// flush would carry. Without it the counters live in a closure and a tester has
+// no way to tell "not counted" from "counted but not sent", which is exactly the
+// distinction that matters when a flush does not appear on the server.
+function logReadingActivityState(action) {
+    const counter = runtime.readingActivity;
+    if (!counter) {
+        debugMktero(`Mktero reading activity: ${action} ignored (no counter)`);
+        return;
+    }
+    let snapshot;
+    try {
+        snapshot = counter.snapshot();
+    }
+    catch (error) {
+        debugMktero(`Mktero reading activity: ${action} snapshot failed (${error?.message || error})`);
+        return;
+    }
+    const running = runtime.readingActivityReporter ? 'running' : 'stopped';
+    debugMktero(`Mktero reading activity: ${action} -> reporter ${running}, ${JSON.stringify(snapshot)}`);
+}
+
+// syncReadingActivityReporter starts or stops the daily reading reporter so that
+// it runs only while the account is signed in and the hosted converter is the
+// selected provider.
+//
+// Both conditions are re-read on every call, and the conversion-profile observer
+// calls this whenever the provider preference changes. Stopping keeps the counter
+// object and its unsent totals: a reader who switches to MinerU for one paper and
+// back again should not lose the day's earlier counts, and the totals never leave
+// the machine while the hosted converter is not selected.
+function syncReadingActivityReporter(options) {
+    const session = getAccountSession(Zotero);
+    const wanted = shouldReportReadingActivity({
+        signedIn: isAccountSignedIn(session),
+        provider: getConversionProvider(Zotero),
+    });
+    // The account the held counters belong to. Switching accounts must not carry
+    // one reader's totals to another, and the epoch is what the rest of the
+    // extension already uses to tell sessions apart.
+    const epoch = getAccountSessionEpoch(Zotero) || session.refreshToken || '';
+    const accountChanged = runtime.readingActivityEpoch !== epoch;
+
+    if (!wanted) {
+        if (runtime.readingActivityReporter) {
+            runtime.readingActivityReporter.dispose();
+            runtime.readingActivityReporter = null;
+        }
+        // Switching to a converter that does not report keeps the counter, so a
+        // reader who switches back for one paper keeps the day's earlier totals.
+        // Signing out is different: the unsent totals now belong to nobody, so
+        // they are dropped rather than handed to the next session.
+        if (!isAccountSignedIn(session) && runtime.readingActivity) {
+            runtime.readingActivity = null;
+            runtime.readingActivityEpoch = '';
+        }
+        return;
+    }
+    if (accountChanged && runtime.readingActivity) {
+        // A different account is signed in. The held totals belong to the
+        // previous one and must not be sent under this session.
+        runtime.readingActivity = null;
+    }
+    runtime.readingActivityEpoch = epoch;
+    if (runtime.readingActivityReporter) {
+        debugMktero('Mktero reading activity: reporter already running');
+        return;
+    }
+    runtime.readingActivity ||= createReadingActivityCounter();
+    runtime.readingActivityReporter = startReadingActivityReporter(Zotero, {
+        counter: runtime.readingActivity,
+        ...options,
+    });
+    debugMktero('Mktero reading activity: reporter started');
+}
+
+// Reading-activity recording.
+//
+// These helpers never throw and never block the caller. Every one of them is a
+// counter increment on an object that may be null (no signed-in account at
+// startup, or after the preference pane has not registered yet), so a missing
+// counter simply means the sample is skipped rather than the reader failing.
+function recordReaderOpened(itemID) {
+    try {
+        runtime.readingActivity?.opened({ itemID });
+        logReadingActivityState('opened');
+    }
+    catch (error) {
+        logMkteroError(error);
+    }
+}
+
+function recordReadingProgress(itemID, anchor, markdown) {
+    try {
+        const counter = runtime.readingActivity;
+        if (!counter || !anchor || !(anchor.offset > 0)) return;
+        // A non-zero offset is the whole signal for "opened and read at least a
+        // little". It is reported before the ratio check so a very short document
+        // with a small offset still counts as scrolled.
+        counter.scrolled({ itemID });
+        const length = typeof markdown === 'string' ? markdown.length : 0;
+        if (length > 0 && anchor.offset / length >= READING_ACTIVITY_DEEP_READ_RATIO) {
+            counter.deepRead({ itemID });
+        }
+    }
+    catch (error) {
+        logMkteroError(error);
+    }
+}
+
+function recordAnnotationCreated() {
+    try {
+        runtime.readingActivity?.annotationCreated();
+        logReadingActivityState('annotation');
+    }
+    catch (error) {
+        logMkteroError(error);
+    }
+}
+
+function recordExportCompleted() {
+    try {
+        runtime.readingActivity?.exported();
+        logReadingActivityState('export');
+    }
+    catch (error) {
+        logMkteroError(error);
+    }
+}
+
+function recordTranslationStarted() {
+    try {
+        runtime.readingActivity?.translated();
+    }
+    catch (error) {
+        logMkteroError(error);
+    }
+}
+
+function saveReadingPosition(itemID, anchor) {
+    const model = runtime.presenter?.get(itemID)?.model;
+    // Reading activity is counted before the cache-key guard below: a document
+    // whose position cannot be persisted is still being read, and dropping the
+    // signal because of a storage detail would undercount the thing this exists
+    // to measure.
+    recordReadingProgress(itemID, anchor, model?.markdown);
+    if (!runtime.readingPositions
+        || typeof model?.sourceHash !== 'string'
+        || typeof model?.cacheKey !== 'string') {
+        return;
+    }
+    Promise.resolve(runtime.readingPositions.save(model.sourceHash, {
+        cacheKey: model.cacheKey,
+        anchor,
+    })).catch(error => logMkteroError(error));
+}
+
+async function attachRevisionSession(itemID, result, signal) {
+    if (!runtime.revisionStore || !result?.cacheKey) {
+        await closeRevisionSession(itemID);
+        return {
+            ...result,
+            editableBlocks: [],
+            correctedBlockIDs: [],
+            correctionCount: 0,
+            hasCorrections: false,
+            correctionMode: false,
+        };
+    }
+    throwIfRevisionAborted(signal);
+    let entry = runtime.revisionSessions?.get(itemID);
+    if (!entry || entry.cacheKey !== result.cacheKey) {
+        try {
+            entry = await replaceRevisionSession(itemID, {
+                itemID,
+                cacheKey: result.cacheKey,
+                markdown: result.markdown,
+                sourceMap: result.sourceMap || [],
+                figureMap: result.figureMap || null,
+                assets: result.assets || [],
+                assetBasePath: result.assetBasePath || '',
+                extractedPages: result.extractedPages,
+                totalPages: result.totalPages,
+                ...(result.documentStructure ? { documentStructure: result.documentStructure } : {}),
+            }, { signal });
+        }
+        catch (error) {
+            if (signal?.aborted || error?.name === 'AbortError') throw error;
+            // A read failure can be temporary, so the saved corrections stay
+            // on disk and this tab opens without correction editing.
+            logMkteroError(error);
+            return {
+                ...result,
+                editableBlocks: [],
+                correctedBlockIDs: [],
+                correctionCount: 0,
+                hasCorrections: false,
+                correctionMode: false,
+                warnings: uniqueWarnings([
+                    ...(result.warnings || []),
+                    MARKDOWN_REVISION_WARNINGS.unavailable,
+                ]),
+            };
+        }
+    }
+    throwIfRevisionAborted(signal);
+    entry.baseWarnings = [...(result.warnings || [])];
+    return {
+        ...result,
+        ...entry.session.snapshot(),
+        itemID,
+        correctionMode: false,
+        ...(entry.session.hasUnreadableStoredRevision?.() ? {
+            warnings: uniqueWarnings([
+                ...(result.warnings || []),
+                MARKDOWN_REVISION_WARNINGS.discarded,
+            ]),
+        } : {}),
+    };
+}
+
+async function replaceRevisionSession(itemID, baseDocument, { signal } = {}) {
+    const registry = runtime.revisionSessions;
+    const store = runtime.revisionStore;
+    if (!registry || !store) {
+        throw new Error('Markdown corrections are unavailable');
+    }
+    return registry.open(itemID, baseDocument, {
+        signal,
+        store,
+        onError: error => logMkteroError(error),
+    });
+}
+
+async function closeRevisionSession(itemID) {
+    await runtime.revisionSessions?.close(itemID);
+}
+
+function destroyAllRevisionSessions() {
+    const sessions = runtime.revisionSessions;
+    return Promise.resolve(sessions?.destroyAll())
+        .catch(error => logMkteroError(error));
+}
+
+function setCorrectionMode(itemID, enabled) {
+    const presentation = runtime.presenter?.get(itemID);
+    if (!presentation || presentation.model.status !== 'ready') return false;
+    if (enabled) abortDocumentTranslations(itemID);
+    runtime.presenter.update(presentation, {
+        correctionMode: Boolean(enabled),
+        ...(enabled ? { translationView: 'original' } : {}),
+    });
+    return true;
+}
+
+function setTranslationView(documentID, view) {
+    const presentation = runtime.presenter?.get(documentID);
+    const translationAvailable = ['ready', 'partial'].includes(
+        presentation?.model.translationStatus
+    ) || (
+        presentation?.model.translationStatus === 'loading'
+        && Array.isArray(presentation.model.translationBlocks)
+        && presentation.model.translationBlocks.length > 0
+    );
+    if (!presentation
+        || presentation.model.status !== 'ready'
+        || presentation.model.renderMode === 'html'
+        || !translationAvailable) {
+        return false;
+    }
+    const normalized = ['original', 'translated', 'compare'].includes(view)
+        ? view
+        : 'original';
+    runtime.presenter.update(presentation, {
+        translationView: normalized,
+        ...(normalized !== 'original' ? { correctionMode: false } : {}),
+    });
+    return true;
+}
+
+async function translateDocument(documentID, {
+    retryBlockIDs = null,
+    forceRetranslate = false,
+    targetLanguage: selectedTargetLanguage,
+    translationView: completedTranslationView,
+} = {}) {
+    const presentation = runtime.presenter?.get(documentID);
+    const service = runtime.translationService;
+    if (!presentation
+        || presentation.model.status !== 'ready'
+        || presentation.model.renderMode === 'html'
+        || typeof service?.translateDocument !== 'function') {
+        const error = new Error('AI translation is unavailable');
+        error.code = 'AI_CONFIGURATION_ERROR';
+        throw error;
+    }
+    const requests = runtime.translationRequests;
+    if (!requests) {
+        const error = new Error('AI translation is unavailable');
+        error.code = 'AI_CONFIGURATION_ERROR';
+        throw error;
+    }
+    presentation.translationLanguageSelection = null;
+    // A started translation is the signal, not a finished one: a reader whose
+    // provider then fails still wanted the translation, and that intent is what
+    // the counter measures.
+    recordTranslationStarted();
+    const previousTranslation = currentTranslationResult(
+        presentation.model
+    );
+    const configuredTargetLanguage = getAISettings(Zotero).targetLanguage;
+    const targetLanguage = selectedTargetLanguage === undefined
+        ? previousTranslation?.targetLanguage || configuredTargetLanguage
+        : String(selectedTargetLanguage || '').trim();
+    if (!isSupportedAITargetLanguage(targetLanguage)) {
+        const error = new Error('AI translation target language is unavailable');
+        error.code = 'AI_CONFIGURATION_ERROR';
+        throw error;
+    }
+    const loadingTranslation = createTranslationLoadingChanges({
+        model: presentation.model,
+        previousTranslation,
+        targetLanguage,
+        retryBlockIDs,
+        forceRetranslate,
+    });
+    runtime.presenter.update(presentation, {
+        correctionMode: false,
+        ...(previousTranslation ? {} : { translationView: 'original' }),
+        translationStatus: 'loading',
+        ...loadingTranslation,
+        translationStage: 'preparing',
+        translationTargetLanguage: previousTranslation?.targetLanguage
+            || '',
+        translationConfiguredTargetLanguage: configuredTargetLanguage,
+        translationRequestedTargetLanguage: targetLanguage,
+        translationError: '',
+    });
+    try {
+        const result = await requests.run(
+            documentID,
+            'document',
+            signal => service.translateDocument({
+                documentKey: String(presentation.model.cacheKey || ''),
+                markdown: presentation.model.markdown,
+                chromeRanges: presentation.model.chromeRanges,
+                figureMap: presentation.model.figureMap,
+                signal,
+                targetLanguage,
+                retryBlockIDs,
+                existingTranslation: previousTranslation,
+                forceRetranslate,
+                onProgress: ({ completed, total, stage }) => {
+                    if (runtime.presenter?.get(documentID) !== presentation) return;
+                    if (presentation.model.translationRequestedTargetLanguage
+                        !== targetLanguage) return;
+                    runtime.presenter.update(presentation, {
+                        ...(stage ? { translationStage: stage } : {}),
+                        ...(total !== undefined ? {
+                            translationProgress: total
+                                ? Math.round(completed / total * 100)
+                                : 100,
+                            translationCompletedBlocks: completed,
+                            translationTotalBlocks: total,
+                        } : {}),
+                    });
+                },
+            })
+        );
+        if (runtime.presenter?.get(documentID) !== presentation) return result;
+        if (presentation.model.translationRequestedTargetLanguage
+            !== targetLanguage) return result;
+        const preservePrevious = result.partial
+            && previousTranslation?.status === 'ready';
+        const languageState = cachedLanguageStateAfterTranslation(
+            presentation.model,
+            result
+        );
+        if (preservePrevious) {
+            runtime.presenter.update(presentation, {
+                ...restoreTranslationResult(previousTranslation),
+                translationConfiguredTargetLanguage:
+                    presentation.model.translationConfiguredTargetLanguage,
+                ...languageState,
+            });
+            return result;
+        }
+        runtime.presenter.update(presentation, documentTranslationChanges(
+            result,
+            {
+                translationView: completedTranslationView
+                    || presentation.model.translationView
+                    || 'original',
+                configuredTargetLanguage:
+                    presentation.model.translationConfiguredTargetLanguage,
+                ...languageState,
+            }
+        ));
+        return result;
+    }
+    catch (error) {
+        if (runtime.presenter?.get(documentID) === presentation
+            && presentation.model.translationRequestedTargetLanguage
+                === targetLanguage) {
+            runtime.presenter.update(
+                presentation,
+                previousTranslation
+                    ? restoreTranslationResult(previousTranslation, {
+                        error: error?.name === 'AbortError'
+                            ? previousTranslation.error
+                            : localizeTranslationError(error),
+                    })
+                    : {
+                        translationStatus: 'none',
+                        translationProgress: 0,
+                        translationCompletedBlocks: 0,
+                        translationTotalBlocks: 0,
+                        translationStage: '',
+                        translationView: 'original',
+                        translationTargetLanguage: '',
+                        translationRequestedTargetLanguage: '',
+                        translationKey: null,
+                        translationSettingsIdentity: '',
+                        translationBlocks: [],
+                        translationFailedBlocks: [],
+                        translationBlockRanges: [],
+                        translationError: error?.name === 'AbortError'
+                            ? ''
+                            : localizeTranslationError(error),
+                    }
+            );
+        }
+        if (error?.name !== 'AbortError') logMkteroError(error);
+        throw error;
+    }
+}
+
+async function translateSelection(documentID, {
+    text,
+    targetLanguage: requestedTargetLanguage,
+    onTextDelta,
+} = {}) {
+    const presentation = runtime.presenter?.get(documentID);
+    const service = runtime.translationService;
+    if (!presentation
+        || presentation.model.status !== 'ready'
+        || presentation.model.renderMode === 'html'
+        || typeof service?.translateSelection !== 'function') {
+        const error = new Error('AI selection translation is unavailable');
+        error.code = 'AI_CONFIGURATION_ERROR';
+        throw error;
+    }
+    const requests = runtime.translationRequests;
+    if (!requests) {
+        const error = new Error('AI selection translation is unavailable');
+        error.code = 'AI_CONFIGURATION_ERROR';
+        throw error;
+    }
+    const configuredTargetLanguage = getAISettings(Zotero).targetLanguage;
+    const targetLanguage = requestedTargetLanguage === undefined
+        ? configuredTargetLanguage
+        : String(requestedTargetLanguage || '').trim();
+    if (!isSupportedAITargetLanguage(targetLanguage)) {
+        const error = new Error(
+            'AI selection translation target language is unavailable'
+        );
+        error.code = 'AI_CONFIGURATION_ERROR';
+        throw error;
+    }
+    return requests.run(
+        documentID,
+        'selection',
+        signal => service.translateSelection({
+            text,
+            signal,
+            targetLanguage,
+            onTextDelta,
+        })
+    );
+}
+
+function cancelDocumentTranslation(documentID) {
+    return runtime.translationRequests?.cancelBlock(documentID, 'document')
+        || false;
+}
+
+function cancelSelectionTranslation(documentID) {
+    return runtime.translationRequests?.cancelBlock(documentID, 'selection')
+        || false;
+}
+
+function isAutoSelectionTranslationEnabled() {
+    const settings = getAISettings(Zotero);
+    return settings.enabled === true
+        && settings.autoTranslateSelection === true;
+}
+
+function abortDocumentTranslations(documentID) {
+    runtime.translationRequests?.cancelDocument(documentID);
+}
+
+function abortAllTranslations() {
+    runtime.translationRequests?.abortAll();
+}
+
+function commitCorrection(itemID, correction) {
+    return updateRevisionSession(
+        itemID,
+        (session, annotationRanges) => {
+            const {
+                annotationRanges: mappedAnnotationRanges = [],
+                ...revisionCorrection
+            } = correction || {};
+            return session.commit({
+                ...revisionCorrection,
+                annotationRanges,
+                mappedAnnotationRanges,
+            });
+        }
+    ).then(({ snapshot, translation }) => {
+        const canRetranslate = getAISettings(Zotero).enabled === true
+            && String(correction?.replacementMarkdown || '').trim()
+            && translation?.pendingBlockIDs?.length;
+        return {
+            ...snapshot,
+            ...(canRetranslate ? {
+                translationRefresh: {
+                    blockIDs: [...translation.pendingBlockIDs],
+                    targetLanguage: translation.targetLanguage,
+                    translationView: translation.view,
+                },
+            } : {}),
+        };
+    });
+}
+
+function restoreCorrection(itemID, blockID) {
+    return updateRevisionSession(
+        itemID,
+        (session, annotationRanges) => session.restore(
+            blockID,
+            { annotationRanges }
+        )
+    ).then(result => result.snapshot);
+}
+
+function restoreAllCorrections(itemID) {
+    return updateRevisionSession(
+        itemID,
+        (session, annotationRanges) => session.restoreAll({ annotationRanges }),
+        { recoverCachedTranslation: true },
+    ).then(result => result.snapshot);
+}
+
+async function updateRevisionSession(itemID, mutate, {
+    recoverCachedTranslation = false,
+} = {}) {
+    const entry = runtime.revisionSessions?.get(itemID);
+    const presentation = runtime.presenter?.get(itemID);
+    if (!entry || !presentation) {
+        throw new Error('The Markdown correction session is unavailable');
+    }
+    const previousTranslation = currentTranslationResult(presentation.model);
+    const annotationRanges = collectMatchedAnnotationRanges(
+        presentation.model.annotationOverlay
+    );
+    const revisionResult = await mutate(entry.session, annotationRanges);
+    const {
+        annotationRangeMappings = [],
+        ...snapshot
+    } = revisionResult;
+    if (annotationRangeMappings.length) {
+        await runtime.localAnnotations?.remapRanges?.(
+            itemID,
+            annotationRangeMappings,
+            snapshot.markdown,
+            { sourceMap: snapshot.sourceMap }
+        );
+    }
+    abortDocumentTranslations(itemID);
+    const translationState = await resolveTranslationAfterRevision(snapshot, {
+        previousTranslation,
+        recoverCachedTranslation,
+    });
+    if (runtime.revisionSessions?.get(itemID) !== entry
+        || runtime.presenter?.get(itemID) !== presentation) {
+        return { snapshot, translation: null };
+    }
+    const recoveredTranslationChanges = translationState.recovered ? {
+        ...translationState.recoveredSnapshot,
+        translationView: translationState.view,
+    } : null;
+    entry.annotationSequence = (entry.annotationSequence || 0) + 1;
+    const annotationSequence = entry.annotationSequence;
+    const languageState = translationState.reconciled
+        ? cachedLanguageStateAfterTranslation(
+            presentation.model,
+            translationState.reconciled
+        ) : null;
+    runtime.presenter.update(presentation, {
+        ...snapshot,
+        itemID,
+        annotationOverlay: createEmptyAnnotationOverlay(),
+        warnings: uniqueWarnings(entry.baseWarnings),
+        ...(translationState.reconciled ? documentTranslationChanges(
+            translationState.reconciled,
+            {
+                translationView: translationState.view,
+                configuredTargetLanguage:
+                    presentation.model.translationConfiguredTargetLanguage,
+                ...languageState,
+            }
+        ) : recoveredTranslationChanges || createEmptyTranslationState()),
+    });
+    let annotationResult;
+    try {
+        annotationResult = await runtime.service.resolveAnnotations(
+            itemID,
+            snapshot.markdown,
+            { sourceMap: snapshot.sourceMap }
+        );
+    }
+    catch (error) {
+        logMkteroError(error);
+        return {
+            snapshot,
+            translation: translationState.result,
+        };
+    }
+    if (entry.annotationSequence !== annotationSequence
+        || runtime.revisionSessions?.get(itemID) !== entry
+        || runtime.presenter?.get(itemID) !== presentation) {
+        return { snapshot, translation: null };
+    }
+    runtime.presenter.update(presentation, {
+        annotationOverlay: annotationResult.annotationOverlay
+            || createEmptyAnnotationOverlay(),
+        warnings: uniqueWarnings([
+            ...entry.baseWarnings,
+            ...(annotationResult.warnings || []),
+        ]),
+    });
+    return {
+        snapshot,
+        translation: translationState.result,
+    };
+}
+
+async function resolveTranslationAfterRevision(snapshot, {
+    previousTranslation,
+    recoverCachedTranslation,
+}) {
+    let reconciled = null;
+    if (previousTranslation && snapshot.markdown.trim()) {
+        try {
+                reconciled = await runtime.translationService
+                ?.reconcileDocumentTranslation?.({
+                    documentKey: String(snapshot.cacheKey || ''),
+                    markdown: snapshot.markdown,
+                    chromeRanges: snapshot.chromeRanges,
+                    figureMap: snapshot.figureMap,
+                    existingTranslation: previousTranslation,
+                    targetLanguage: previousTranslation.targetLanguage,
+                }) || null;
+        }
+        catch (error) {
+            logMkteroError(error);
+        }
+    }
+    let recoveredSnapshot = null;
+    if (!reconciled
+        && recoverCachedTranslation
+        && snapshot.markdown.trim()) {
+        try {
+            recoveredSnapshot = await attachCachedDocumentTranslation(snapshot);
+        }
+        catch (error) {
+            logMkteroError(error);
+        }
+    }
+    const recovered = currentTranslationResult(recoveredSnapshot);
+    const active = reconciled || recovered;
+    const view = previousTranslation?.view || recovered?.view || 'original';
+    return {
+        reconciled,
+        recovered,
+        recoveredSnapshot,
+        result: active ? { ...active, view } : null,
+        view,
+    };
+}
+
+function handleLocalCacheCleared() {
+    resetOpenDocumentTranslations();
+    // Preferences clears a separate cache instance, so the column index
+    // does not see that instance's store-change event.
+    void runtime.readiness?.clear();
+}
+
+function resetOpenDocumentTranslations() {
+    abortAllTranslations();
+    for (const presentation of runtime.presenter?.list?.() || []) {
+        if (presentation.model.status !== 'ready') continue;
+        runtime.presenter.update(presentation, createEmptyTranslationState());
+    }
+}
+
+async function requestItemReparse(itemID, entryPoint) {
+    const presentation = runtime.presenter?.get(itemID);
+    const item = Zotero.Items?.get?.(itemID);
+    const hasImport = presentation?.model?.errorAction === 'local-import'
+        || presentation?.model?.warningAction === 'local-import'
+        || Boolean(runtime.importIndex?.peekForAttachment({
+        libraryID: item?.libraryID, attachmentKey: item?.key,
+    }));
+    if (hasImport && !confirmLocalImportReparse()) return false;
+    const entry = runtime.revisionSessions?.get(itemID)
+        || await loadRevisionSessionForItem(itemID);
+    const correctionCount = entry?.session.snapshot().correctionCount || 0;
+    if (correctionCount && !hasImport) {
+        if (runtime.presenter?.get(itemID)) {
+            await restoreAllCorrections(itemID);
+        }
+        else {
+            await entry.session.restoreAll();
+        }
+    }
+    else if (!hasImport && entry?.session.hasUnreadableStoredRevision?.()) {
+        // Reparsing starts over, so unreadable corrections are cleared now
+        // instead of warning again when the new result opens.
+        await runtime.revisionStore?.delete(entry.cacheKey);
+    }
+    setCorrectionMode(itemID, false);
+    abortDocumentTranslations(itemID);
+    await closeRevisionSession(itemID);
+    await openItemAsMarkdown(itemID, {
+        forceRefresh: true,
+        entryPoint,
+    });
+    return true;
+}
+
+async function attachCachedDocumentTranslation(result, signal) {
+    if (!result?.cacheKey || !result.markdown) return result;
+    let targetLanguage;
+    let variants;
+    do {
+        if (signal?.aborted) throw signal.reason || new Error('Aborted');
+        targetLanguage = getAISettings(Zotero).targetLanguage;
+            variants = await runtime.translationService
+            ?.listCachedDocumentTranslationVariants?.({
+                documentKey: result.cacheKey,
+                markdown: result.markdown,
+                chromeRanges: result.chromeRanges,
+                figureMap: result.figureMap,
+            });
+        if (signal?.aborted) throw signal.reason || new Error('Aborted');
+    } while (getAISettings(Zotero).targetLanguage !== targetLanguage);
+    const completeTranslations = (variants || []).filter(
+        translation => !translation.partial
+    );
+    const languageState = cachedTranslationLanguageState(variants);
+    const visibleTranslation = completeTranslations[0]
+        || (variants || []).find(translation => (
+            translation.targetLanguage === targetLanguage
+        ))
+        || variants?.[0];
+    if (!visibleTranslation) {
+        return {
+            ...result,
+            translationConfiguredTargetLanguage: targetLanguage,
+            ...languageState,
+        };
+    }
+    return {
+        ...result,
+        ...documentTranslationChanges(visibleTranslation, {
+            translationView: 'original',
+            configuredTargetLanguage: targetLanguage,
+            ...languageState,
+        }),
+    };
+}
+
+function updateOpenDocumentTranslationLanguage(targetLanguage) {
+    for (const presentation of runtime.presenter?.list?.() || []) {
+        runtime.presenter.update(presentation, {
+            translationConfiguredTargetLanguage: targetLanguage,
+        });
+    }
+}
+
+async function selectTranslationLanguage(documentID, targetLanguage) {
+    const presentation = runtime.presenter?.get(documentID);
+    if (!presentation
+        || !isSupportedAITargetLanguage(targetLanguage)
+        || presentation.model.translationStatus === 'loading') {
+        return false;
+    }
+    const currentComplete = presentation.model.translationStatus === 'ready'
+        && presentation.model.translationTargetLanguage === targetLanguage;
+    if (currentComplete) {
+        return setTranslationView(documentID, 'translated');
+    }
+    if (!presentation.model.translationCachedLanguages?.includes(
+        targetLanguage
+    )) {
+        return translateDocument(documentID, {
+            targetLanguage,
+            translationView: 'translated',
+        });
+    }
+    const selection = {};
+    presentation.translationLanguageSelection = selection;
+    return activateCachedTranslationLanguage(presentation, targetLanguage, {
+        translationView: 'translated',
+        selection,
+    });
+}
+
+async function activateCachedTranslationLanguage(
+    presentation,
+    targetLanguage,
+    {
+        translationView = presentation.model.translationView || 'original',
+        selection = null,
+    } = {}
+) {
+    const documentID = presentation.model.documentID;
+    const documentKey = String(presentation.model.cacheKey || '');
+    const markdown = String(presentation.model.markdown || '');
+    const cached = await runtime.translationService
+        ?.getCachedDocumentTranslation?.({
+            documentKey,
+            markdown,
+            targetLanguage,
+            chromeRanges: presentation.model.chromeRanges,
+            figureMap: presentation.model.figureMap,
+        });
+    const current = runtime.presenter?.get(documentID);
+    if (current !== presentation
+        || presentation.model.status !== 'ready'
+        || String(presentation.model.cacheKey || '') !== documentKey
+        || String(presentation.model.markdown || '') !== markdown
+        || selection && presentation.translationLanguageSelection !== selection
+        || !cached
+        || cached.partial
+        || cached.targetLanguage !== targetLanguage) {
+        return false;
+    }
+    runtime.presenter.update(presentation, documentTranslationChanges(
+        cached,
+        {
+            translationView,
+            configuredTargetLanguage:
+                presentation.model.translationConfiguredTargetLanguage
+                || getAISettings(Zotero).targetLanguage,
+            translationCachedLanguages:
+                presentation.model.translationCachedLanguages,
+            translationPartialLanguages:
+                presentation.model.translationPartialLanguages,
+        }
+    ));
+    return true;
+}
+
+function cachedTranslationLanguageState(translations) {
+    const variants = Array.isArray(translations) ? translations : [];
+    return {
+        translationCachedLanguages: variants
+            .filter(translation => !translation?.partial)
+            .map(translation => translation?.targetLanguage)
+            .filter(isSupportedAITargetLanguage),
+        translationPartialLanguages: variants
+            .filter(translation => translation?.partial)
+            .map(translation => translation?.targetLanguage)
+            .filter(isSupportedAITargetLanguage),
+    };
+}
+
+function cachedLanguageStateAfterTranslation(model, result) {
+    const complete = new Set(model.translationCachedLanguages || []);
+    const partial = new Set(model.translationPartialLanguages || []);
+    complete.delete(result.targetLanguage);
+    partial.delete(result.targetLanguage);
+    const cacheStatus = ['complete', 'partial', 'missing'].includes(
+        result.cacheStatus
+    ) ? result.cacheStatus : result.partial ? 'partial' : 'complete';
+    if (cacheStatus === 'partial') {
+        partial.add(result.targetLanguage);
+    }
+    else if (cacheStatus === 'complete') {
+        complete.add(result.targetLanguage);
+    }
+    return {
+        translationCachedLanguages: AI_TARGET_LANGUAGES.filter(
+            language => complete.has(language)
+        ),
+        translationPartialLanguages: AI_TARGET_LANGUAGES.filter(
+            language => partial.has(language)
+        ),
+    };
+}
+
+function documentTranslationChanges(cached, {
+    translationView,
+    configuredTargetLanguage,
+    translationCachedLanguages,
+    translationPartialLanguages,
+}) {
+    const partial = Boolean(cached.partial);
+    return {
+        translationStatus: partial ? 'partial' : 'ready',
+        translationProgress: cached.totalBlocks
+            ? Math.round(cached.completedBlocks / cached.totalBlocks * 100)
+            : 100,
+        translationView,
+        translatedMarkdown: cached.translatedMarkdown,
+        comparisonMarkdown: cached.comparisonMarkdown,
+        comparisonSourceRanges: cached.comparisonSourceRanges,
+        comparisonTranslationRanges: cached.comparisonTranslationRanges,
+        translationCompletedBlocks: cached.completedBlocks,
+        translationTotalBlocks: cached.totalBlocks,
+        translationStage: 'complete',
+        translationTargetLanguage: cached.targetLanguage,
+        translationConfiguredTargetLanguage: configuredTargetLanguage,
+        translationRequestedTargetLanguage: '',
+        ...(Array.isArray(translationCachedLanguages) ? {
+            translationCachedLanguages: [...translationCachedLanguages],
+        } : {}),
+        ...(Array.isArray(translationPartialLanguages) ? {
+            translationPartialLanguages: [...translationPartialLanguages],
+        } : {}),
+        translationKey: cached.translationKey,
+        translationSettingsIdentity: cached.settingsIdentity || '',
+        translationBlocks: cached.blocks,
+        translationSourceBlocks: cached.sourceBlocks || [],
+        translationFailedBlocks: cached.failedBlocks,
+        translationBlockRanges: cached.blockRanges,
+        translationError: partial
+            ? runtimeTranslate('ai.documentTranslationPartial', {
+                failed: cached.failedBlocks.length,
+            })
+            : '',
+    };
+}
+
+function currentTranslationResult(model) {
+    if (!['ready', 'partial'].includes(model?.translationStatus)
+        || !Array.isArray(model.translationBlocks)
+        || !model.translationBlocks.length) {
+        return null;
+    }
+    const failedBlocks = model.translationFailedBlocks || [];
+    const totalBlocks = Math.max(
+        failedBlocks.length,
+        Number(model.translationTotalBlocks) || model.translationBlocks.length
+    );
+    return {
+        status: model.translationStatus,
+        view: model.translationView,
+        progress: model.translationProgress,
+        completedBlocks: model.translationCompletedBlocks,
+        totalBlocks,
+        targetLanguage: model.translationTargetLanguage,
+        translationKey: model.translationKey,
+        documentKey: String(model.cacheKey || ''),
+        sourceMarkdown: String(model.markdown || ''),
+        settingsIdentity: model.translationSettingsIdentity,
+        blocks: model.translationBlocks,
+        sourceBlocks: model.translationSourceBlocks,
+        failedBlocks,
+        blockRanges: model.translationBlockRanges,
+        translatedMarkdown: model.translatedMarkdown,
+        comparisonMarkdown: model.comparisonMarkdown,
+        comparisonSourceRanges: model.comparisonSourceRanges,
+        comparisonTranslationRanges: model.comparisonTranslationRanges,
+        error: model.translationError,
+    };
+}
+
+function restoreTranslationResult(result, { error = result.error } = {}) {
+    return {
+        translationStatus: result.status,
+        translationView: result.view,
+        translationProgress: result.progress,
+        translationCompletedBlocks: result.completedBlocks,
+        translationTotalBlocks: result.totalBlocks,
+        translationStage: 'complete',
+        translationTargetLanguage: result.targetLanguage,
+        translationRequestedTargetLanguage: '',
+        translationKey: result.translationKey,
+        translationSettingsIdentity: result.settingsIdentity || '',
+        translationBlocks: result.blocks,
+        translationSourceBlocks: result.sourceBlocks || [],
+        translationFailedBlocks: result.failedBlocks,
+        translationBlockRanges: result.blockRanges,
+        translatedMarkdown: result.translatedMarkdown,
+        comparisonMarkdown: result.comparisonMarkdown,
+        comparisonSourceRanges: result.comparisonSourceRanges,
+        comparisonTranslationRanges: result.comparisonTranslationRanges,
+        translationError: error,
+    };
+}
+
+function localizeTranslationError(error) {
+    if (error?.code === 'AI_CONFIGURATION_ERROR') {
+        return runtimeTranslate('ai.configurationRequired');
+    }
+    if (error?.code === 'AI_REQUEST_TIMEOUT') {
+        return runtimeTranslate('ai.requestTimedOut');
+    }
+    if (error?.code === 'AI_OUTPUT_TRUNCATED') {
+        return runtimeTranslate('ai.outputTruncated');
+    }
+    if (error?.code === 'AI_RESPONSE_TOO_LARGE') {
+        return runtimeTranslate('ai.responseTooLarge');
+    }
+    return runtimeTranslate('ai.documentTranslationFailed');
+}
+
+async function loadRevisionSessionForItem(itemID) {
+    if (!runtime.revisionStore) return null;
+    const item = await Zotero.Items.getAsync(itemID);
+    const filePath = await item?.getFilePathAsync?.();
+    if (!filePath) return null;
+    const modelProfile = runtime.presenter?.get(itemID)?.model?.parserProfile;
+    const parserProfile = validParserProfile(modelProfile)
+        ? modelProfile
+        : getConversionProvider(Zotero) === 'mistral'
+            ? MISTRAL_PARSER_PROFILE_ID
+            : currentMinerUParserProfile();
+    const cacheKey = await createMarkdownCacheKey(await IOUtils.read(filePath), {
+        parserProfile,
+    });
+    let saved;
+    try {
+        saved = await runtime.revisionStore.load(cacheKey);
+    }
+    catch (error) {
+        if (!isInvalidMarkdownRevisionError(error)) throw error;
+        // Reparsing starts over, so a damaged entry is removed here.
+        logMkteroError(error);
+        await runtime.revisionStore.delete(cacheKey);
+        return null;
+    }
+    if (!saved) return null;
+    return replaceRevisionSession(itemID, saved.base);
+}
+
+function ensureAccountAccessToken(options = {}) {
+    return ensureMkteroAccessToken(Zotero, options);
+}
+
+function currentMinerUParserProfile() {
+    return getMinerUEndpoint(Zotero) === MINERU_ENDPOINT_LOCAL
+        ? MINERU_LOCAL_PARSER_PROFILE_ID
+        : MINERU_PARSER_PROFILE_ID;
+}
+
+function currentConversionParserProfile() {
+    return getConversionProvider(Zotero) === CONVERSION_PROVIDER_MISTRAL
+        ? MISTRAL_PARSER_PROFILE_ID
+        : currentMinerUParserProfile();
+}
+
+const conversionScopes = new Map();
+
+function currentConversionScope() {
+    const provider = getConversionProvider(Zotero);
+    if (provider !== CONVERSION_PROVIDER_MKTERO) return `provider:${provider}`;
+    const account = getAccountSession(Zotero);
+    const identity = JSON.stringify([
+        getAccountApiBase(Zotero), String(account.email || '').trim().toLowerCase(),
+    ]);
+    if (!conversionScopes.has(identity)) conversionScopes.set(identity, `mktero:${conversionScopes.size + 1}`);
+    return conversionScopes.get(identity);
+}
+
+function isMkteroProvider() {
+    return getConversionProvider(Zotero) === CONVERSION_PROVIDER_MKTERO;
+}
+
+function initializeMarkdownReadiness(cache, pluginID, rootURI) {
+    try {
+        const store = createZoteroMarkdownReadinessStore({
+            zotero: Zotero,
+            ioUtils: IOUtils,
+            pathUtils: PathUtils,
+        });
+        runtime.readiness = createMarkdownReadinessController({
+            store,
+            onChange: () => refreshMarkdownReadinessColumn(Zotero),
+            onError: error => logMkteroError(error),
+        });
+        cache.setStoreChangeListener?.(event => {
+            void runtime.readiness?.handleCacheEvent(event);
+        });
+        runtime.readinessColumn = registerMarkdownReadinessColumn({
+            zotero: Zotero,
+            pluginID,
+            rootURI,
+            isReady: item => itemHasReadableMarkdownItem(item, { verify: true }),
+            isPreparing: item => runtime.conversionActivity?.isActive(item) === true,
+            translate: runtimeTranslate,
+            onError: error => logMkteroError(error),
+        });
+        runtime.disposeConversionProfileObserver = observeConversionProfile(
+            Zotero,
+            () => refreshMarkdownReadinessColumn(Zotero)
+        );
+        return runtime.readiness.load();
+    }
+    catch (error) {
+        logMkteroError(error);
+        return Promise.resolve();
+    }
+}
+
+async function rememberMarkdownReadiness(itemID, result) {
+    if (cancelledPreparations.has(itemID)) return;
+    if (!runtime.readiness || !runtime.cache || !result?.cacheKey) return;
+    const parserProfile = result.parserProfile || currentConversionParserProfile();
+    try {
+        const readable = await runtime.cache.hasReadable(result.cacheKey);
+        if (!readable) {
+            await runtime.readiness.forgetCacheKeys(result.cacheKey);
+            return;
+        }
+        const item = Zotero.Items?.get?.(itemID)
+            || await Zotero.Items?.getAsync?.(itemID);
+        const identity = resolveMarkdownReadinessIdentity(readinessItem(item));
+        if (!identity) return;
+        await runtime.readiness.remember({
+            ...identity,
+            cacheKey: result.cacheKey,
+            parserProfile,
+            expiresAt: readable.expiresAt,
+        });
+    }
+    catch (error) {
+        logMkteroError(error);
+    }
+}
+
+function readinessItem(item) {
+    if (!item) return null;
+    const parentID = item.parentItemID || item.parentID;
+    const parent = item.parentItem
+        || (parentID ? Zotero.Items?.get?.(parentID) : null);
+    return {
+        libraryID: item.libraryID,
+        key: item.key,
+        parentItem: parent ? {
+            libraryID: parent.libraryID ?? item.libraryID,
+            key: parent.key,
+        } : null,
+    };
+}
+
+function throwIfRevisionAborted(signal) {
+    if (!signal?.aborted) return;
+    if (signal.reason) throw signal.reason;
+    const error = new Error('The operation was aborted');
+    error.name = 'AbortError';
+    throw error;
+}
+
+function uniqueWarnings(warnings) {
+    return [...new Set((warnings || []).filter(Boolean))];
+}
+
+async function saveSnapshotForSavedNote(noteID, sourceItemID) {
+    const presentation = runtime.presenter?.get(noteID);
+    return saveSnapshotForModel(sourceItemID, presentation?.model);
+}
+
+async function collectDeLoeckerBundleContext(sourceItemID, model) {
+    const pdfItem = await Zotero.Items.getAsync(sourceItemID).catch(() => null);
+    const parent = pdfItem?.isRegularItem?.() ? pdfItem : (pdfItem?.parentItem || pdfItem || null);
+    const parentID = parent?.id ?? sourceItemID;
+    let references = [];
+    let citedBy = [];
+    let localMatches = new Map();
+    try {
+        const cached = await runtime.paperReferencesCache?.get?.(parentID);
+        if (cached) {
+            references = Array.isArray(cached.references) ? cached.references : [];
+            citedBy = Array.isArray(cached.citedBy) ? cached.citedBy : [];
+        }
+        else if (runtime.paperReferencesService?.getReferences && model?.markdown) {
+            const pdfRefs = extractReferencesFromMarkdown(model.markdown);
+            references = Array.isArray(pdfRefs) ? pdfRefs : [];
+        }
+    }
+    catch {}
+    try {
+        const lib = runtime.referenceImportService?.library;
+        const allEntries = [...references, ...citedBy];
+        if (lib?.getReferenceStatuses && allEntries.length) {
+            const statuses = await lib.getReferenceStatuses(allEntries, {
+                targetLibraryID: parent?.libraryID,
+                sourceItemID: parentID,
+            });
+            for (const st of Array.isArray(statuses) ? statuses : []) {
+                const match = st?.match || st?.selectedMatches?.[0];
+                if (st?.referenceID && match?.itemKey) {
+                    const library = Zotero.Libraries?.get?.(match.libraryID);
+                    const uri = library?.libraryType === 'group' && library?.groupID
+                        ? `zotero://select/groups/${library.groupID}/items/${match.itemKey}`
+                        : `zotero://select/library/items/${match.itemKey}`;
+                    localMatches.set(st.referenceID, { ...match, zoteroUri: uri });
+                }
+            }
+        }
+    }
+    catch {}
+    const annotations = [];
+    try {
+        const anns = pdfItem?.getAnnotations?.() || [];
+        for (const ann of Array.isArray(anns) ? anns : []) {
+            const text = String(ann?.annotationText || '').trim();
+            const comment = String(ann?.annotationComment || '').trim();
+            if (!text && !comment) continue;
+            const pageLabel = String(ann?.annotationPageLabel || '').trim();
+            const library = Zotero.Libraries?.get?.(pdfItem.libraryID);
+            const basePdf = library?.libraryType === 'group' && library?.groupID
+                ? `zotero://open-pdf/groups/${library.groupID}/items/${pdfItem.key}`
+                : `zotero://open-pdf/library/items/${pdfItem.key}`;
+            annotations.push({
+                text,
+                comment,
+                pageLabel,
+                pdfUri: pageLabel ? `${basePdf}?page=${encodeURIComponent(pageLabel)}` : basePdf,
+            });
+        }
+    }
+    catch {}
+    return {
+        references,
+        citedBy,
+        localMatches,
+        annotations,
+    };
+}
+
+async function exportMarkdownForModel(model, { ownerWindow } = {}) {
+    if (model?.status !== 'ready' || model.renderMode === 'html') {
+        throw new Error('The Markdown document is unavailable');
+    }
+    if (!runtime.markdownExporter?.export) {
+        throw new Error('Markdown export is unavailable');
+    }
+    const sourceItemID = model.sourceItemID ?? model.itemID;
+    let extra = {};
+    if (sourceItemID) {
+        try {
+            const metadata = await obsidianMetadataForItem(sourceItemID, model);
+            const bundle = await collectDeLoeckerBundleContext(sourceItemID, model);
+            metadata.referenceCount = bundle.references.length;
+            metadata.inLibraryRefs = bundle.localMatches.size;
+            extra = {
+                metadata,
+                ...bundle,
+                enrichBundle: true,
+            };
+        }
+        catch {}
+    }
+    const result = await runtime.markdownExporter.export({
+        ownerWindow: ownerWindow || Zotero.getMainWindow?.(),
+        title: model.title,
+        markdown: selectExportMarkdown(model),
+        assets: model.assets,
+        assetBasePath: model.assetBasePath,
+        ...extra,
+    });
+    recordExportCompleted();
+    return result;
+}
+
+async function exportEpubForModel(model, { ownerWindow } = {}) {
+    if (model?.status !== 'ready' || model.renderMode === 'html') {
+        throw new Error('The Markdown document is unavailable');
+    }
+    if (!runtime.epubExporter?.export) {
+        throw new Error('EPUB export is unavailable');
+    }
+    const result = await runtime.epubExporter.export({
+        ownerWindow: ownerWindow || Zotero.getMainWindow?.(),
+        title: model.title,
+        markdown: selectExportMarkdown(model),
+        assets: model.assets,
+        assetBasePath: model.assetBasePath,
+        language: selectExportMarkdownLanguage(model),
+    });
+    recordExportCompleted();
+    return result;
+}
+
+async function openObsidianForDocument(documentID, options) {
+    const presentation = runtime.presenter?.get(documentID);
+    const model = presentation?.model;
+    if (model?.status !== 'ready' || model.renderMode === 'html') {
+        throw new Error('The Markdown document is unavailable');
+    }
+    const sourceItemID = model.sourceItemID ?? model.itemID ?? documentID;
+    const meta = await obsidianMetadataForItem(sourceItemID, model);
+    let found = await runtime.obsidianExporter?.findExportedNote?.({
+        vaultPath: getObsidianVaultPath(Zotero),
+        title: meta.title || model.title,
+        itemKey: meta.itemKey,
+        libraryID: meta.libraryID,
+    });
+    if (!found?.notePath) {
+        const exported = await exportObsidianForModel(model, options, documentID);
+        if (exported?.status === 'cancelled') return { status: 'cancelled' };
+        if (exported?.path) found = { notePath: exported.path };
+    }
+    if (!found?.notePath) {
+        throw new Error('Could not resolve Obsidian note path');
+    }
+    const uri = `obsidian://open?path=${encodeURIComponent(found.notePath)}`;
+    if (typeof Zotero.launchURL === 'function') Zotero.launchURL(uri);
+    else Zotero.getMainWindow?.()?.open?.(uri);
+    return { status: 'opened', path: found.notePath };
+}
+
+async function exportObsidianForModel(
+    model,
+    { ownerWindow } = {},
+    documentID
+) {
+    if (model?.status !== 'ready' || model.renderMode === 'html') {
+        throw new Error('The Markdown document is unavailable');
+    }
+    if (!runtime.obsidianExporter?.export) {
+        throw new Error('Obsidian export is unavailable');
+    }
+    const sourceItemID = model.sourceItemID ?? model.itemID ?? documentID;
+    const metadata = await obsidianMetadataForItem(sourceItemID, model);
+    const bundle = await collectDeLoeckerBundleContext(sourceItemID, model);
+    metadata.referenceCount = bundle.references.length;
+    metadata.inLibraryRefs = bundle.localMatches.size;
+    const result = await runtime.obsidianExporter.export({
+        ownerWindow: ownerWindow || Zotero.getMainWindow?.(),
+        title: model.title,
+        markdown: model.markdown || '',
+        assets: model.assets,
+        assetBasePath: model.assetBasePath,
+        metadata,
+        translations: await obsidianTranslationsForModel(model),
+        ...bundle,
+        enrichBundle: true,
+    });
+    recordExportCompleted();
+    return result;
+}
+
+async function obsidianTranslationsForModel(model) {
+    const markdown = String(model?.markdown || '');
+    const listed = await runtime.translationService
+        ?.listCachedDocumentTranslationVariants?.({
+            documentKey: model?.cacheKey,
+            markdown,
+            chromeRanges: model?.chromeRanges,
+            figureMap: model?.figureMap,
+        }) || [];
+    const translations = [];
+    const seen = new Set();
+    for (const item of listed) {
+        if (!item || item.partial || typeof item.translatedMarkdown !== 'string'
+            || !item.translatedMarkdown
+            || !isSupportedAITargetLanguage(item.targetLanguage)
+            || seen.has(item.targetLanguage)) {
+            continue;
+        }
+        seen.add(item.targetLanguage);
+        translations.push({
+            language: item.targetLanguage,
+            markdown: item.translatedMarkdown,
+        });
+    }
+    if (model?.translationStatus === 'ready'
+        && isSupportedAITargetLanguage(model.translationTargetLanguage)
+        && typeof model.translatedMarkdown === 'string'
+        && model.translatedMarkdown
+        && !seen.has(model.translationTargetLanguage)) {
+        translations.push({
+            language: model.translationTargetLanguage,
+            markdown: model.translatedMarkdown,
+        });
+    }
+    return translations;
+}
+
+async function obsidianMetadataForItem(sourceItemID, model) {
+    const pdfItem = await Zotero.Items.getAsync(sourceItemID);
+    if (!pdfItem?.key) throw new Error('The PDF attachment is unavailable');
+    const parent = pdfItem.isRegularItem?.()
+        ? pdfItem
+        : (pdfItem.parentItem || pdfItem);
+    if (!parent?.key) throw new Error('The Zotero item is unavailable');
+    const library = Zotero.Libraries?.get?.(parent.libraryID);
+    const collections = collectItemCollectionPaths(Zotero, parent);
+    return {
+        libraryID: parent.libraryID,
+        libraryType: library?.libraryType === 'group' ? 'group' : 'user',
+        groupID: library?.groupID,
+        itemKey: parent.key,
+        attachmentKey: pdfItem.key,
+        title: zoteroField(parent, 'title')
+            || parent.getDisplayTitle?.()
+            || model.title,
+        creators: zoteroList(parent, 'getCreators'),
+        date: zoteroField(parent, 'date'),
+        doi: zoteroField(parent, 'DOI'),
+        isbn: zoteroField(parent, 'ISBN'),
+        journal: zoteroField(parent, 'publicationTitle') || zoteroField(parent, 'bookTitle') || zoteroField(parent, 'publisher'),
+        volume: zoteroField(parent, 'volume'),
+        issue: zoteroField(parent, 'issue'),
+        pages: zoteroField(parent, 'pages'),
+        url: zoteroField(parent, 'url'),
+        collections,
+        extra: zoteroField(parent, 'extra'),
+        tags: zoteroList(parent, 'getTags'),
+        provider: model.provider,
+        view: 'original',
+    };
+}
+
+function collectItemCollectionPaths(zotero, item) {
+    const paths = [];
+    try {
+        const colIDs = item?.getCollections?.() || [];
+        for (const cid of Array.isArray(colIDs) ? colIDs : []) {
+            const parts = [];
+            let cur = zotero?.Collections?.get?.(cid);
+            let guard = 0;
+            while (cur && guard < 12) {
+                if (cur.name) parts.unshift(String(cur.name).trim());
+                cur = cur.parentID ? zotero?.Collections?.get?.(cur.parentID) : null;
+                guard += 1;
+            }
+            if (parts.length) paths.push(parts.join('/'));
+        }
+    }
+    catch {}
+    return [...new Set(paths)];
+}
+
+function zoteroField(item, name) {
+    try {
+        return item.getField?.(name) || '';
+    }
+    catch {
+        return '';
+    }
+}
+
+function zoteroList(item, methodName) {
+    try {
+        const value = item[methodName]?.();
+        return Array.isArray(value) ? value : [];
+    }
+    catch {
+        return [];
+    }
+}
+
+function confirmCollectionAction(ownerWindow, action, details) {
+    const services = typeof Services === 'undefined' ? null : Services;
+    if (!services?.prompt?.confirm) return false;
+    const exportAction = action === 'export';
+    return services.prompt.confirm(
+        ownerWindow,
+        runtimeTranslate(exportAction
+            ? 'menu.exportCollectionConfirmTitle'
+            : 'menu.prepareCollectionConfirmTitle'),
+        runtimeTranslate(exportAction
+            ? 'menu.exportCollectionConfirmMessage'
+            : 'menu.prepareCollectionConfirmMessage', details)
+    );
+}
+
+function confirmObsidianOverwrite(ownerWindow, path) {
+    const services = typeof Services === 'undefined' ? null : Services;
+    if (!services?.prompt?.confirm) return false;
+    return services.prompt.confirm(
+        ownerWindow,
+        runtimeTranslate('viewer.obsidianOverwriteTitle'),
+        runtimeTranslate('viewer.obsidianOverwriteMessage', { path })
+    );
+}
+
+async function exportSelectedObsidian(targets, { ownerWindow = null } = {}) {
+    if (!runtime.obsidianExporter?.export || !targets?.length) return;
+    if (obsidianExportController) {
+        const message = runtimeTranslate('obsidianBatch.alreadyRunning');
+        signalProgressAlreadyRunning({
+            running: true,
+            progress: runtime.obsidianExportProgress,
+            message,
+            ensureProgress: ensureObsidianExportProgress,
+        });
+        obsidianExportStatus = message;
+        obsidianExportStatusOverwritten = true;
+        return;
+    }
+    const controller = createZoteroAbortController();
+    const progressBeforeBatch = Boolean(runtime.obsidianExportProgress);
+    const previousStatus = obsidianExportStatus;
+    obsidianExportStatusOverwritten = false;
+    obsidianExportController = controller;
+    try {
+        await runSelectedObsidianExport(targets, controller, ownerWindow);
+    }
+    finally {
+        if (obsidianExportController === controller) {
+            obsidianExportController = null;
+        }
+        const nextStatus = resolveAbandonedExportProgressStatus({
+            rowsOpened: obsidianExportRowsOpened,
+            progressExisted: progressBeforeBatch,
+            alreadyRunningSignaled: obsidianExportStatusOverwritten,
+            previousStatus,
+        });
+        if (nextStatus !== null) {
+            runtime.obsidianExportProgress?.setStatus(nextStatus);
+            obsidianExportStatus = nextStatus;
+        }
+        obsidianExportRowsOpened = false;
+        obsidianExportStatusOverwritten = false;
+    }
+}
+
+async function runSelectedObsidianExport(targets, controller, ownerWindow = null) {
+    const identified = [];
+    for (const target of targets) {
+        const identity = await exportTargetIdentity(target, 'obsidian');
+        if (identity) identified.push(identity);
+    }
+    const groups = selectDocumentExportGroups(identified);
+    if (!groups.length || controller.signal.aborted) return;
+
+    const exporter = runtime.obsidianExporter;
+    if (!exporter?.resolveVault || !exporter.export) return;
+    const resolvedWindow = ownerWindow || Zotero.getMainWindow?.() || null;
+    const vaultPath = String(await exporter.resolveVault({
+        ownerWindow: resolvedWindow,
+    }) || '').trim();
+    if (!vaultPath || controller.signal.aborted) return;
+
+    obsidianExportRowsOpened = true;
+    const progress = ensureObsidianExportProgress();
+    for (const group of groups) {
+        progress?.add(group.identity, obsidianExportGroupTitle(group.title));
+    }
+    obsidianExportStatus = runtimeTranslate('obsidianBatch.statusHint');
+    progress?.setStatus(obsidianExportStatus);
+    progress?.open();
+
+    const batch = createDocumentExportBatch({
+        load: (pdf, options) => loadCachedExportDocument(pdf.itemID, options),
+        exportDocument: async (document, options) => {
+            const result = await exporter.export({
+                ownerWindow: resolvedWindow,
+                title: document?.title,
+                markdown: document?.markdown || '',
+                assets: document?.assets,
+                assetBasePath: document?.assetBasePath,
+                metadata: document?.metadata,
+                translations: document?.translations || [],
+                vaultPath,
+                conflictPolicy: options?.conflictPolicy,
+            });
+            recordExportCompleted();
+            return result;
+        },
+        isPreparing: isItemPreparing,
+        onEvent: handleObsidianExportEvent,
+    });
+    let result = await batch.run(groups, {
+        signal: controller.signal,
+        conflictPolicy: 'skip',
+    });
+    const confirmations = selectDocumentExportConfirmations(result);
+    if (!controller.signal.aborted && confirmations.length > 0) {
+        const overwrite = confirmObsidianBatchOverwrite(confirmations.length);
+        if (overwrite && !controller.signal.aborted) {
+            const identities = new Set(confirmations.map(item => item.identity));
+            const conflictGroups = groups.filter(group => (
+                identities.has(group.identity)
+            ));
+            const overwritten = await batch.run(conflictGroups, {
+                signal: controller.signal,
+                conflictPolicy: 'overwrite',
+            });
+            result = mergeDocumentExportOverwrite(result, overwritten);
+        }
+    }
+    obsidianExportStatus = summarizeDocumentExportBatch(
+        result,
+        runtimeTranslate,
+        OBSIDIAN_EXPORT_LABELS.summary
+    );
+    progress?.setStatus(obsidianExportStatus);
+}
+
+async function loadCachedExportDocument(itemID, { signal } = {}) {
+    const live = runtime.presenter?.get(itemID)?.model;
+    if (live?.status === 'ready' && live.renderMode !== 'html') {
+        return exportDocumentInput(itemID, live);
+    }
+    if (typeof runtime.extractor?.readCached === 'function') {
+        const cached = await runtime.extractor.readCached(itemID, { signal });
+        if (cached) return exportDocumentInput(itemID, cached);
+    }
+    if (typeof runtime.sdtService?.convert === 'function') {
+        const hasSDT = typeof Zotero?.SDT?.getReader === 'function'
+            || Boolean(Zotero?.Reader?._readers?.some?.(
+                r => r?.itemID === itemID && r?._internalReader
+            ));
+        const item = Zotero.Items?.get?.(itemID)
+            || await Zotero.Items?.getAsync?.(itemID);
+        if (hasSDT && item?.isPDFAttachment?.()) {
+            const converted = await runtime.sdtService.convert(itemID, { signal });
+            if (converted?.markdown) {
+                return exportDocumentInput(itemID, converted);
+            }
+        }
+    }
+    if (typeof runtime.extractor?.readCached !== 'function') {
+        throw new Error('Converted Markdown is unavailable');
+    }
+    return null;
+}
+
+// One shape for every export action. Obsidian reads `metadata` and
+// `translations`, the snapshot reads `sourceMap`, `figureMap`, and the
+// correction counts, and Markdown and EPUB read `markdown` and the assets.
+async function exportDocumentInput(itemID, model) {
+    return {
+        itemID,
+        title: model.title,
+        markdown: model.markdown || '',
+        assets: model.assets,
+        assetBasePath: model.assetBasePath,
+        sourceMap: model.sourceMap,
+        figureMap: model.figureMap,
+        cacheKey: model.cacheKey,
+        parserProfile: model.parserProfile,
+        hasCorrections: Boolean(model.hasCorrections),
+        correctionCount: model.correctionCount || 0,
+        // A batch always writes the original Markdown: there is no single
+        // active reading view across a selection. The reader menu keeps
+        // following the open tab's view.
+        language: selectExportMarkdownLanguage(model),
+        metadata: await obsidianMetadataForItem(itemID, model),
+        translations: await obsidianTranslationsForModel(model),
+        hasParent: await exportTargetHasParent(itemID),
+    };
+}
+
+async function exportTargetHasParent(itemID) {
+    try {
+        const pdf = await zoteroItemRecord(itemID);
+        return Boolean(pdf?.parentItemID || pdf?.parentID);
+    }
+    catch {
+        return false;
+    }
+}
+
+// One entry point for the item and collection export submenus. Obsidian keeps
+// its own vault flow; the other three share a single folder prompt and the
+// document-export progress queue.
+async function exportSelectedDocuments(action, targets, { ownerWindow = null } = {}) {
+    if (!EXPORT_ACTIONS.includes(action) || !targets?.length) return;
+    if (action === 'obsidian') {
+        await exportSelectedObsidian(targets, { ownerWindow });
+        return;
+    }
+    await exportDocumentsBatch(action, targets, { ownerWindow });
+}
+
+async function exportDocumentsBatch(action, targets, { ownerWindow = null } = {}) {
+    if (documentExportController) {
+        const message = runtimeTranslate('exportBatch.alreadyRunning');
+        signalProgressAlreadyRunning({
+            running: true,
+            progress: runtime.documentExportProgress,
+            message,
+            ensureProgress: ensureDocumentExportProgress,
+        });
+        documentExportStatus = message;
+        documentExportStatusOverwritten = true;
+        return;
+    }
+    const controller = createZoteroAbortController();
+    const progressBeforeBatch = Boolean(runtime.documentExportProgress);
+    const previousStatus = documentExportStatus;
+    documentExportStatusOverwritten = false;
+    documentExportController = controller;
+    try {
+        await runDocumentsBatch(action, targets, controller, ownerWindow);
+    }
+    finally {
+        if (documentExportController === controller) {
+            documentExportController = null;
+        }
+        const nextStatus = resolveAbandonedExportProgressStatus({
+            rowsOpened: documentExportRowsOpened,
+            progressExisted: progressBeforeBatch,
+            alreadyRunningSignaled: documentExportStatusOverwritten,
+            previousStatus,
+        });
+        if (nextStatus !== null) {
+            runtime.documentExportProgress?.setStatus(nextStatus);
+            documentExportStatus = nextStatus;
+        }
+        documentExportRowsOpened = false;
+        documentExportStatusOverwritten = false;
+    }
+}
+
+async function runDocumentsBatch(action, targets, controller, ownerWindow) {
+    const identified = [];
+    for (const target of targets) {
+        const identity = await exportTargetIdentity(target, action);
+        if (identity) identified.push(identity);
+    }
+    const groups = selectDocumentExportGroups(identified);
+    if (!groups.length || controller.signal.aborted) return;
+
+    const exporter = exportExporterFor(action);
+    // A snapshot writes a Zotero note through the saved-Markdown store, which
+    // exposes saveSnapshot rather than export. The other actions export a file.
+    if (!supportsExportAction(action, exporter)) return;
+    // A snapshot needs no destination: it writes a Zotero note. The other two
+    // ask for the parent folder once, before any document is written.
+    let directory = '';
+    if (action !== 'snapshot') {
+        if (typeof exporter.resolveDirectory !== 'function') return;
+        const resolved = await exporter.resolveDirectory({
+            ownerWindow: ownerWindow || Zotero.getMainWindow?.() || null,
+        });
+        if (!resolved || controller.signal.aborted) return;
+        directory = resolved;
+    }
+
+    documentExportRowsOpened = true;
+    const usedPaths = new Set();
+    const progress = ensureDocumentExportProgress();
+    for (const group of groups) {
+        progress?.add(group.identity, obsidianExportGroupTitle(group.title));
+    }
+    documentExportStatus = runtimeTranslate('exportBatch.statusHint');
+    progress?.setStatus(documentExportStatus);
+    progress?.open();
+
+    const batch = createDocumentExportBatch({
+        load: (pdf, options) => loadCachedExportDocument(pdf.itemID, options),
+        exportDocument: (document, options) => runSingleDocumentExport({
+            action,
+            exporter,
+            document,
+            directory,
+            // Shared by every EPUB in this run, so two papers with the same
+            // title claim different files.
+            usedPaths,
+            ownerWindow: ownerWindow || Zotero.getMainWindow?.() || null,
+            options,
+        }),
+        isPreparing: isItemPreparing,
+        onEvent: event => handleDocumentExportEvent(action, event),
+    });
+    const result = await batch.run(groups, { signal: controller.signal });
+    documentExportStatus = summarizeDocumentExportBatch(
+        result,
+        runtimeTranslate,
+        DOCUMENT_EXPORT_LABELS.summary
+    );
+    progress?.setStatus(documentExportStatus);
+}
+
+function exportExporterFor(action) {
+    if (action === 'markdown') return runtime.markdownExporter;
+    if (action === 'epub') return runtime.epubExporter;
+    if (action === 'snapshot') return runtime.savedMarkdownStore;
+    return null;
+}
+
+async function runSingleDocumentExport({
+    action,
+    exporter,
+    document,
+    directory,
+    usedPaths,
+    ownerWindow,
+    options,
+}) {
+    if (action === 'snapshot') {
+        // The store refuses a standalone PDF on its own; a batch should report
+        // that row and keep going instead of aborting the whole run.
+        if (!document?.hasParent) {
+            throw new Error(runtimeTranslate('exportBatch.noParent'));
+        }
+        await saveSnapshotForExportDocument(document);
+        return { status: 'saved' };
+    }
+    if (action === 'markdown') {
+        const result = await exporter.export({
+            ownerWindow,
+            directory,
+            title: document?.title,
+            markdown: document?.markdown || '',
+            assets: document?.assets,
+            assetBasePath: document?.assetBasePath,
+        });
+        recordExportCompleted();
+        return result;
+    }
+    const result = await exporter.export({
+        ownerWindow,
+        directory,
+        usedPaths,
+        title: document?.title,
+        markdown: document?.markdown || '',
+        assets: document?.assets,
+        assetBasePath: document?.assetBasePath,
+        language: document?.language || 'en',
+        conflictPolicy: options?.conflictPolicy,
+    });
+    recordExportCompleted();
+    return result;
+}
+
+function handleDocumentExportEvent(action, event) {
+    const progress = runtime.documentExportProgress;
+    const identity = event?.group?.identity;
+    if (!progress || identity == null) return;
+    const status = {
+        exported: 'succeeded',
+        notReady: 'failed',
+        preparing: 'failed',
+        conflict: 'failed',
+        failed: 'failed',
+    }[event.type];
+    if (!status) return;
+    const labels = {
+        ...DOCUMENT_EXPORT_LABELS.rows,
+        ...(event.type === 'exported'
+            ? { exported: EXPORTED_ROW_LABEL_KEYS[action] }
+            : {}),
+    };
+    const message = documentExportRowMessage(
+        event.type,
+        runtimeTranslate,
+        event.type === 'failed' ? event.result?.message : '',
+        labels
+    );
+    updateProgressRow(progress, identity, status, message);
+}
+
+// Parent identity comes from the item record. Do not read PDF bytes here.
+// Obsidian and snapshots are one output per parent item, so several PDFs of the
+// same item collapse into one group; Markdown and EPUB write one file per PDF,
+// so they key on the PDF and never merge attachments.
+async function exportTargetIdentity(target, action = 'obsidian') {
+    const itemID = target?.itemID;
+    if (!Number.isSafeInteger(itemID) || itemID <= 0) return null;
+    let pdf = null;
+    try {
+        pdf = await zoteroItemRecord(itemID);
+    }
+    catch {
+        return null;
+    }
+    if (!pdf) return null;
+    const perParent = action !== 'markdown' && action !== 'epub';
+    let anchor = pdf;
+    if (perParent) {
+        const parentID = pdf.parentItemID || pdf.parentID;
+        anchor = pdf.parentItem || null;
+        if (!anchor && parentID && parentID !== itemID) {
+            try {
+                anchor = await zoteroItemRecord(parentID);
+            }
+            catch {
+                return null;
+            }
+        }
+        // A standalone PDF has no parent; it is its own group.
+        if (!anchor) anchor = pdf;
+    }
+    const libraryID = anchor.libraryID;
+    const itemKey = anchor.key;
+    if (!Number.isSafeInteger(libraryID) || libraryID < 0) return null;
+    if (typeof itemKey !== 'string' || !OBSIDIAN_ITEM_KEY.test(itemKey)) {
+        return null;
+    }
+    return {
+        itemID,
+        libraryID,
+        itemKey,
+        title: target.title,
+    };
+}
+
+async function zoteroItemRecord(itemID) {
+    const loaded = Zotero.Items?.get?.(itemID);
+    if (loaded) return loaded;
+    if (typeof Zotero.Items?.getAsync !== 'function') return null;
+    return Zotero.Items.getAsync(itemID);
+}
+
+function handleObsidianExportEvent(event) {
+    const progress = runtime.obsidianExportProgress;
+    const identity = event?.group?.identity;
+    if (!progress || identity == null) return;
+    const status = {
+        exported: 'succeeded',
+        notReady: 'failed',
+        preparing: 'failed',
+        conflict: 'failed',
+        failed: 'failed',
+    }[event.type];
+    if (!status) return;
+    const message = documentExportRowMessage(
+        event.type,
+        runtimeTranslate,
+        event.type === 'failed' ? event.result?.message : '',
+        OBSIDIAN_EXPORT_LABELS.rows
+    );
+    updateProgressRow(progress, identity, status, message);
+}
+
+function confirmObsidianBatchOverwrite(count) {
+    const services = typeof Services === 'undefined' ? null : Services;
+    if (!services?.prompt?.confirm) return false;
+    return services.prompt.confirm(
+        Zotero.getMainWindow?.() || null,
+        runtimeTranslate('obsidianBatch.overwriteTitle'),
+        runtimeTranslate('obsidianBatch.overwriteMessage', { count })
+    );
+}
+
+function obsidianExportGroupTitle(title) {
+    const text = String(title || '')
+        .replace(/[\u0000-\u001F\u007F]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!text) return 'PDF';
+    return text.length > 300 ? `${text.slice(0, 299)}…` : text;
+}
+
+async function saveSnapshotForModel(pdfItemOrID, model) {
+    if (model?.status !== 'ready' || model.renderMode === 'html') {
+        throw new Error('The Markdown document is unavailable');
+    }
+    return writeSnapshot(pdfItemOrID, model);
+}
+
+// A batch reads documents from the cache, which carries no reader status and
+// no render mode. The export input already dropped an HTML document, so the
+// only requirement left is a usable source map.
+async function saveSnapshotForExportDocument(document) {
+    if (!Array.isArray(document?.sourceMap)) {
+        throw new Error('The Markdown source map is unavailable');
+    }
+    return writeSnapshot(document.itemID, document);
+}
+
+async function writeSnapshot(pdfItemOrID, model) {
+    if (!runtime.savedMarkdownStore?.saveSnapshot) {
+        throw new Error('Saved Markdown notes are unavailable');
+    }
+    const pdfItem = pdfItemOrID && typeof pdfItemOrID === 'object'
+        ? pdfItemOrID
+        : await Zotero.Items.getAsync(pdfItemOrID);
+    const parserProfile = validParserProfile(model.parserProfile)
+        ? model.parserProfile
+        : currentMinerUParserProfile();
+    let cacheKey = model.cacheKey;
+    if (!cacheKey) {
+        const filePath = await pdfItem?.getFilePathAsync?.();
+        if (!filePath) throw new Error('The local PDF file is unavailable');
+        cacheKey = await createMarkdownCacheKey(await IOUtils.read(filePath), {
+            parserProfile,
+        });
+    }
+    const result = await runtime.savedMarkdownStore.saveSnapshot({
+        pdfItem,
+        parentItem: pdfItem.parentItem || null,
+        markdown: model.markdown,
+        assets: model.assets,
+        assetBasePath: model.assetBasePath,
+        sourceMap: model.sourceMap,
+        figureMap: model.figureMap,
+        cacheKey,
+        parserProfile,
+        containsUserCorrections: Boolean(model.hasCorrections),
+        correctionCount: model.correctionCount || 0,
+    });
+    void writeCachedSDTDocument(pdfItem.id, {
+        ...model,
+        cacheKey,
+        parserProfile,
+    });
+    debugMktero('Mktero: saved Markdown snapshot for item ' + pdfItem.id);
+    // One counter for both the single-document and the batch snapshot path, which
+    // is why this sits in writeSnapshot rather than in either caller.
+    recordExportCompleted();
+    return result;
+}
+
+function validParserProfile(value) {
+    return typeof value === 'string'
+        && value.length > 0
+        && value.length <= 4_096
+        && !/[\u0000-\u001F\u007F]/.test(value);
+}
+
+// A color change or a delete covers every page part of a cross-page
+// highlight; a note stays on the part it was written on. Resolves with the
+// annotation ids the action reached, so the reader can update all of them.
+const GROUPED_ANNOTATION_ACTIONS = new Set(['changeColor', 'deleteAnnotation']);
+
+async function runAnnotationAction(action, ...args) {
+    try {
+        const local = await runLocalIDAnnotationAction(action, ...args);
+        if (local.handled) return local.reached;
+        const handler = runtime.annotationActions?.[action];
+        if (typeof handler !== 'function') {
+            throw new Error('PDF annotation actions are unavailable');
+        }
+        const [itemID, annotationID, ...rest] = args;
+        if (GROUPED_ANNOTATION_ACTIONS.has(action) && runtime.annotationGroups) {
+            return await runtime.annotationGroups.applyToGroup(
+                itemID,
+                annotationID,
+                memberID => handler(itemID, memberID, ...rest),
+                { forgetAfter: action === 'deleteAnnotation' }
+            );
+        }
+        await handler(...args);
+        return undefined;
+    }
+    catch (error) {
+        logMkteroError(error);
+        throw error;
+    }
+}
+
+// A popup or note editor opened on a local highlight keeps its `mktero-` id
+// after the highlight is synchronized into the PDF and the overlay refreshes,
+// so its edits arrive here instead of the Markdown branch. Route them through
+// the local layer, which knows the PDF annotation the highlight became.
+// Resolves `{ handled, reached }`. `reached` lists the PDF annotation ids a
+// color change or delete reached, so the reader can update every page part
+// instead of only the clicked one.
+async function runLocalIDAnnotationAction(action, itemID, annotationID, value) {
+    const local = runtime.localAnnotations;
+    const unhandled = { handled: false, reached: undefined };
+    if (!local || !isLocalMarkdownAnnotationID(annotationID)) return unhandled;
+    const parts = () => local.synchronizedAnnotationIDs(itemID, annotationID);
+    switch (action) {
+        case 'changeColor':
+            await local.update(itemID, annotationID, { color: value });
+            return { handled: true, reached: parts() || undefined };
+        case 'updateComment':
+            await local.update(itemID, annotationID, { comment: value });
+            return { handled: true, reached: undefined };
+        case 'deleteAnnotation': {
+            const deleted = await local.delete(itemID, annotationID);
+            return {
+                handled: true,
+                reached: Array.isArray(deleted) ? [annotationID, ...deleted] : undefined,
+            };
+        }
+        case 'openInPDF': {
+            const [primary] = parts() || [];
+            if (!primary) return unhandled;
+            await runtime.annotationActions?.openInPDF?.(itemID, primary);
+            return { handled: true, reached: undefined };
+        }
+        default:
+            return unhandled;
+    }
+}
+
+async function openSourceInPDF(itemID, location) {
+    try {
+        if (typeof runtime.sourceNavigation?.open !== 'function') {
+            throw new Error('PDF source navigation is unavailable');
+        }
+        await runtime.sourceNavigation.open(itemID, location);
+    }
+    catch (error) {
+        logMkteroError(error);
+        const message = runtimeTranslate('source.navigationFailed');
+        Zotero.getMainWindow?.()?.alert?.(`Mktero: ${message}`);
+    }
+}
+
+async function copySourcedMarkdown(itemID, target) {
+    try {
+        const presentation = runtime.presenter?.get(itemID)
+            || runtime.presenter?.getForSourceItem?.(itemID);
+        const model = presentation?.model;
+        if (model?.status !== 'ready') {
+            throw new Error('The Markdown document is unavailable');
+        }
+        const snippet = createEvidenceSnippet({
+            markdown: model.markdown,
+            sourceMap: model.sourceMap,
+            figureMap: model.figureMap,
+            target,
+        });
+        if (typeof runtime.evidenceReference?.resolve !== 'function'
+            || typeof runtime.clipboard?.writeText !== 'function') {
+            throw new Error('Sourced Markdown copy is unavailable');
+        }
+        const reference = await runtime.evidenceReference.resolve(
+            itemID,
+            snippet.pageIndexes
+        );
+        const markdown = formatEvidenceMarkdown(
+            snippet,
+            reference,
+            runtimeTranslate
+        );
+        // The quote as a Zotero note shows it: its formulas typeset, its
+        // escaped punctuation as text, and its source as a link.
+        const html = zoteroNoteMarkdownHTML(markdown);
+        if (html && typeof runtime.clipboard.writeRich === 'function') {
+            await runtime.clipboard.writeRich({ text: markdown, html });
+            return;
+        }
+        await runtime.clipboard.writeText(markdown);
+    }
+    catch (error) {
+        logMkteroError(error);
+        throw error;
+    }
+}
+
+// `html`, when given, goes on the clipboard beside the text, so a table or a
+// formula pasted into a Zotero note keeps its structure. An application that
+// reads HTML gets that markup too; one that reads only text gets the text.
+async function copyCode(code, { html = '' } = {}) {
+    try {
+        if (typeof code !== 'string'
+            || typeof runtime.clipboard?.writeText !== 'function') {
+            throw new Error('Code copy is unavailable');
+        }
+        if (html && typeof runtime.clipboard.writeRich === 'function') {
+            await runtime.clipboard.writeRich({ text: code, html });
+            return;
+        }
+        await runtime.clipboard.writeText(code);
+    }
+    catch (error) {
+        logMkteroError(error);
+        throw error;
+    }
+}
+
+// Windows lets one program open the clipboard at a time, and Firefox drops a
+// copy made while another program holds it without reporting an error. The
+// reader checks its copies there. Other platforms do not lose copies this
+// way, so the reader copies as before and the clipboard is never read.
+// Reads fail routinely while another program holds the clipboard; the
+// reader retries them, so they are not logged.
+function readerCopyDeliveryHooks() {
+    if (!mkteroIsWindows()) return {};
+    return {
+        onReadClipboard: () => {
+            if (typeof runtime.clipboard?.readText !== 'function') {
+                throw new Error('Clipboard read is unavailable');
+            }
+            return runtime.clipboard.readText();
+        },
+        onWriteClipboard: (text, { html = '' } = {}) => {
+            if (typeof runtime.clipboard?.writeText !== 'function') {
+                throw new Error('Clipboard write is unavailable');
+            }
+            // A rewrite keeps the note HTML the copy had, so a paste into a
+            // Zotero note still renders its formulas.
+            if (html && typeof runtime.clipboard.writeRich === 'function') {
+                return runtime.clipboard.writeRich({ text, html });
+            }
+            return runtime.clipboard.writeText(text);
+        },
+    };
+}
+
+async function runMarkdownAnnotationAction(action, ...args) {
+    try {
+        const handler = runtime.localAnnotations?.[action];
+        if (typeof handler !== 'function') {
+            throw new Error('Markdown annotation actions are unavailable');
+        }
+        return await handler.call(runtime.localAnnotations, ...args);
+    }
+    catch (error) {
+        logMkteroError(error);
+        throw error;
+    }
+}
+
+function conversionProgressLog(progress, resumingTask = false) {
+    if (progress >= CONVERSION_PROGRESS.COMPLETE) {
+        return 'conversion result available';
+    }
+    if (progress >= CONVERSION_PROGRESS.DOWNLOADING) {
+        return 'conversion parsing finished; downloading the result';
+    }
+    if (resumingTask) {
+        return 'resuming an uploaded conversion task; PDF upload skipped';
+    }
+    if (progress >= CONVERSION_PROGRESS.PARSING) {
+        return 'PDF upload completed; conversion service is parsing';
+    }
+    if (progress >= CONVERSION_PROGRESS.UPLOADING) {
+        return 'uploading PDF to conversion service';
+    }
+    if (progress >= CONVERSION_PROGRESS.PREPARING) {
+        return 'preparing conversion request';
+    }
+    return 'preparing the local PDF';
+}
+
+function abortConversion(itemID) {
+    runtime.pdfIndexOperations.abort(itemID);
+}
+
+function abortAllConversions() {
+    runtime.conversionBatch?.cancel();
+    cancelBackgroundContinuations();
+    runtime.conversionRuns?.abortAll('shutdown');
+    runtime.pdfIndexOperations.abortAll();
+    if (runtime.conversionActivity?.clearAll()) {
+        refreshMarkdownReadinessColumn(Zotero);
+    }
+    runtime.conversionProgress?.cancel();
+    runtime.conversionProgress?.dispose();
+    disposeProgressButtons();
+}
+
+function trackPDFIndexTask(tracker, itemID, options, locator) {
+    const task = locator.prepare(itemID, options);
+    return tracker.track(itemID, options.signal, task);
+}
+
+function preparePDFIndexForItem(itemID, options, locator) {
+    const prepare = () => trackPDFIndexTask(runtime.pdfIndexOperations, itemID, options, locator);
+    const task = runtime.cacheLifecycle
+        ? runtime.cacheLifecycle.use(prepare, { itemID })
+        : prepare();
+    void Promise.resolve(task).then(index => {
+        applyPdfOutlineToOpenMarkdown(itemID, index?.outline);
+    }).catch(() => {});
+    return task;
+}
+
+function applyPdfOutlineToOpenMarkdown(itemID, outline) {
+    const presentation = runtime.presenter?.get(itemID)
+        || runtime.presenter?.getForSourceItem?.(itemID);
+    if (!presentation || presentation.closed) return;
+    runtime.presenter.update(presentation, {
+        pdfOutline: Array.isArray(outline) ? outline : [],
+    });
+}
+
+function registerMainWindowContextMenu(window) {
+    if (!window || !runtime.id || runtime.contextMenus.has(window)) return;
+    const disposeItemMenu = registerItemContextMenu({
+        zotero: Zotero,
+        window,
+        rootURI: runtime.rootURI,
+        onOpen: openItemAsSDTMarkdown,
+        probeLLMCache: (attachment, options) => runtime.importService?.probe(attachment, options),
+        onImportLLMCache: itemID => openItemAsMarkdown(itemID, {
+            operation: 'import-llm-cache', localOnly: true, entryPoint: 'llm-cache-import',
+        }),
+        onPrepare: prepareSelectedMarkdown,
+        onExport: (action, targets) => exportSelectedDocuments(action, targets, {
+            ownerWindow: window,
+        }),
+        onOpenSavedNote: openSavedMarkdownNote,
+        isPreparing: isItemPreparing,
+        hasMarkdown: itemHasReadableMarkdownItem,
+        isSavedMarkdownNote: item => (
+            runtime.savedMarkdownStore?.isSavedMarkdownNote(item) || false
+        ),
+        onError: handleOpenError,
+        translate: runtimeTranslate,
+    });
+    const disposeCollectionMenu = registerCollectionContextMenu({
+        zotero: Zotero,
+        window,
+        onPrepare: prepareSelectedMarkdown,
+        onExport: (action, targets) => exportSelectedDocuments(action, targets, {
+            ownerWindow: window,
+        }),
+        confirm: (action, details) => confirmCollectionAction(window, action, details),
+        hasMarkdown: itemHasReadableMarkdownItem,
+        onError: handleOpenError,
+        translate: runtimeTranslate,
+    });
+    if (!disposeItemMenu && !disposeCollectionMenu) return;
+    runtime.contextMenus.set(window, () => {
+        disposeItemMenu?.();
+        disposeCollectionMenu?.();
+    });
+}
+
+function disposeMainWindowContextMenu(window) {
+    const dispose = runtime.contextMenus.get(window);
+    if (!dispose) return;
+    runtime.contextMenus.delete(window);
+    dispose();
+}
+
+function disposeAllContextMenus() {
+    for (const dispose of runtime.contextMenus.values()) dispose();
+    runtime.contextMenus.clear();
+}
+
+// Zotero.logError reads `this`. Call both as methods of Zotero: a detached
+// call throws, and on a conversion failure that throw left the tab on its
+// progress screen instead of showing the error.
+function debugMktero(message) {
+    runtime.diagnosticLog?.record('debug', message);
+    Zotero.debug?.(message);
+}
+
+function logMkteroError(error) {
+    runtime.diagnosticLog?.recordError(error);
+    Zotero.logError?.(error);
+}
+
+function recordDiagnosticJob(job) {
+    runtime.diagnosticLog?.recordJob(job);
+}
+
+// The last conversion failure of each PDF, so a report opened from the
+// error card or the Help menu can name the error without the user copying it.
+function rememberConversionFailure(itemID, error) {
+    if (!itemID || !error || isCancellation(error)) return;
+    conversionFailures.set(itemID, {
+        code: typeof error.code === 'string' ? error.code : '',
+        serviceCode: typeof error.errorCode === 'string' ? error.errorCode : '',
+    });
+}
+
+function registerDiagnosticMenu(window) {
+    if (!window || !runtime.id || runtime.diagnosticMenus.has(window)) return;
+    const dispose = registerDiagnosticMenuItem({
+        window,
+        translate: runtimeTranslate,
+        onCommand: () => openDiagnosticReport(window, {
+            source: DIAGNOSTIC_SOURCES.HELP_MENU,
+            itemID: selectedDiagnosticItemID({
+                zotero: Zotero,
+                window,
+                sourceItemForTab: tabID => (
+                    runtime.presenter?.sourceItemForTab(tabID) ?? null
+                ),
+            }),
+        }),
+        onError: logMkteroError,
+    });
+    if (dispose) runtime.diagnosticMenus.set(window, dispose);
+}
+
+function disposeDiagnosticMenu(window) {
+    const dispose = runtime.diagnosticMenus.get(window);
+    if (!dispose) return;
+    runtime.diagnosticMenus.delete(window);
+    dispose();
+}
+
+function disposeDiagnosticMenus() {
+    for (const dispose of runtime.diagnosticMenus.values()) dispose();
+    runtime.diagnosticMenus.clear();
+}
+
+function openDiagnosticReport(ownerWindow, {
+    source = DIAGNOSTIC_SOURCES.HELP_MENU,
+    itemID = null,
+    returnFocus = null,
+} = {}) {
+    const document = ownerWindow?.document;
+    const parent = document?.documentElement;
+    if (!document || !parent) return null;
+    const context = itemID ? { itemID } : null;
+    const failure = itemID ? conversionFailures.get(itemID) || null : null;
+    return openDiagnosticReportDialog({
+        document,
+        parent,
+        translate: runtimeTranslate,
+        returnFocus,
+        buildReport: input => buildDiagnosticPackage(input, {
+            source,
+            context,
+            failure,
+        }),
+        copyText: text => runtime.clipboard.writeText(text),
+        saveText: (fileName, text) => saveDiagnosticText({
+            createFilePicker: createZoteroFilePicker,
+            ioUtils: IOUtils,
+            ownerWindow,
+            fileName,
+            text,
+            translate: runtimeTranslate,
+        }),
+        openIssue: () => Zotero.launchURL(MKTERO_NEW_ISSUE_URL),
+    });
+}
+
+function reportProblemForItem(itemID) {
+    return ({ source, returnFocus } = {}) => openDiagnosticReport(
+        Zotero.getMainWindow?.(),
+        { source, itemID, returnFocus }
+    );
+}
+
+async function buildDiagnosticPackage(input, { source, context, failure }) {
+    const generatedAt = new Date().toISOString();
+    const environment = await readDiagnosticEnvironment({
+        zotero: Zotero,
+        services: typeof Services === 'undefined' ? null : Services,
+        context,
+    });
+    const report = buildDiagnosticReport({
+        environment,
+        logEntries: runtime.diagnosticLog?.entries() || [],
+        jobs: runtime.diagnosticLog?.jobs() || [],
+        note: input?.note,
+        source,
+        failure,
+        generatedAt,
+    });
+    return {
+        text: serializeDiagnosticReport(report),
+        fileName: diagnosticReportFileName(generatedAt),
+        summary: summarizeDiagnosticReport(report, runtimeTranslate),
+    };
+}
+
+async function readLocalImportPDF(filePath) {
+    const info = await IOUtils.stat(filePath);
+    if (info.type !== 'regular' || !Number.isSafeInteger(info.size)
+        || info.size < 1 || info.size > LLM_CACHE_LIMITS.maxPDFBytes) {
+        throw new LLMCacheError('LLM_CACHE_RESOURCE_LIMIT', 'The local PDF exceeds the import limit');
+    }
+    return IOUtils.read(filePath, { maxBytes: LLM_CACHE_LIMITS.maxPDFBytes + 1 });
+}
+
+function confirmLocalImportReparse() {
+    const services = typeof Services === 'undefined' ? null : Services;
+    return services?.prompt?.confirm?.(
+        Zotero.getMainWindow(), runtimeTranslate('importLLM.reparse'),
+        runtimeTranslate('importLLM.reparseConfirm')
+    ) === true;
+}
+
+function handleOpenError(error) {
+    if (isCancellation(error)) return;
+    logMkteroError(error);
+    const owner = Zotero.getMainWindow?.();
+    owner?.alert?.(`Mktero: ${userFacingError(error)}`);
+}
+
+function createZoteroAbortController() {
+    return createRuntimeAbortController({
+        globalObject: globalThis,
+        zotero: Zotero,
+        services: typeof Services === 'undefined' ? null : Services,
+    });
+}
+
+function mkteroIsWindows() {
+    const services = typeof Services === 'undefined' ? null : Services;
+    const os = services?.appinfo?.OS;
+    if (os) return os === 'WINNT';
+    return Zotero.isWin === true;
+}
+
+function createZoteroFilePicker() {
+    if (typeof ChromeUtils === 'undefined') {
+        throw new Error('The Zotero file picker is unavailable');
+    }
+    const { FilePicker } = ChromeUtils.importESModule(
+        'chrome://zotero/content/modules/filePicker.mjs'
+    );
+    if (typeof FilePicker !== 'function') {
+        throw new Error('The Zotero file picker is unavailable');
+    }
+    return new FilePicker();
+}
+
+function createMarkdownExportID() {
+    return globalThis.crypto?.randomUUID?.()
+        || String(Date.now()) + '-' + Math.random().toString(36).slice(2);
+}
+
+async function writeZoteroTemporaryFile({ name, data }) {
+    const tempRoot = PathUtils.tempDir
+        || PathUtils.join(Zotero.Profile.dir, 'mktero-temp');
+    const randomID = globalThis.crypto?.randomUUID?.()
+        || String(Date.now()) + '-' + Math.random().toString(36).slice(2);
+    const directory = PathUtils.join(tempRoot, 'mktero-note-' + randomID);
+    const filePath = PathUtils.join(directory, String(name));
+    await IOUtils.makeDirectory(tempRoot, { ignoreExisting: true });
+    await IOUtils.makeDirectory(directory, { ignoreExisting: false });
+    try {
+        await IOUtils.write(filePath, data);
+    }
+    catch (error) {
+        await IOUtils.remove(directory, {
+            recursive: true,
+            ignoreAbsent: true,
+        }).catch(() => {});
+        throw error;
+    }
+    return {
+        path: filePath,
+        file: zoteroFileFromPath(filePath),
+        cleanup: () => IOUtils.remove(directory, {
+            recursive: true,
+            ignoreAbsent: true,
+        }),
+    };
+}
+
+function zoteroFileFromPath(path) {
+    if (Zotero.File?.pathToFile) return Zotero.File.pathToFile(path);
+    if (typeof Components !== 'undefined') {
+        const file = Components.classes['@mozilla.org/file/local;1']
+            .createInstance(Components.interfaces.nsIFile);
+        file.initWithPath(path);
+        return file;
+    }
+    return path;
+}
+
+function registerReaderToolbarAction() {
+    if (!runtime.id) return;
+    runtime.disposeToolbar = registerReaderToolbar({
+        zotero: Zotero,
+        pluginID: runtime.id,
+        iconURL: LENIN_ICON_DATA_URI,
+        onOpen: openReaderAsMarkdown,
+        onOpenSelection: openPdfSelectionAsMarkdown,
+        isMarkdownReady: reader => itemHasReadableMarkdown(reader?.itemID),
+        onSelectionUnresolved: message => showSelectionNotice(message),
+        onPDFReaderAvailable: reader => (
+            runtime.localAnnotations?.synchronizePending(
+                reader.itemID,
+                { reader }
+            )
+        ),
+        onExportSDTObsidian: reader => exportSDTDocument(reader, 'obsidian'),
+        onExportSDTMarkdown: reader => exportSDTDocument(reader, 'markdown'),
+        onError: handleOpenError,
+        translate: runtimeTranslate,
+    });
+}
+
+async function exportSDTDocument(reader, destination) {
+    if (!runtime.sdtSource || !reader?.itemID) {
+        throw Object.assign(new Error('SDT export is unavailable'), {
+            code: 'SDT_CONTENT_UNAVAILABLE',
+        });
+    }
+    if (runtime.sdtExports.has(reader.itemID)) {
+        throw Object.assign(new Error('SDT export is already running'), {
+            code: 'SDT_EXPORT_BUSY',
+        });
+    }
+    const controller = createZoteroAbortController();
+    runtime.sdtExports.set(reader.itemID, controller);
+    try {
+        const metadata = await obsidianMetadataForItem(reader.itemID, {
+            title: '',
+            provider: 'zotero-sdt',
+        });
+        const loaded = await runtime.sdtSource.load(reader, {
+            signal: controller.signal,
+        });
+        const document = loaded.mode === 'model'
+            ? convertSDTToMarkdown({
+                structure: loaded.structure,
+                source: metadata,
+                assets: loaded.assets,
+            })
+            : convertSDTDOMToMarkdown({
+                dom: loaded.dom,
+                source: metadata,
+                assets: loaded.assets,
+            });
+        if (!document.markdown.trim()) {
+            throw Object.assign(new Error('SDT document is empty'), {
+                code: 'SDT_CONTENT_UNAVAILABLE',
+            });
+        }
+        const ownerWindow = Zotero.getMainWindow?.();
+        const exportAssets = (document.assets && document.assets.length ? document.assets : loaded.assets) || [];
+        const input = {
+            ownerWindow,
+            title: metadata.title,
+            markdown: document.markdown,
+            assets: exportAssets,
+            assetBasePath: '',
+        };
+        const exporter = destination === 'obsidian'
+            ? runtime.obsidianExporter
+            : runtime.markdownExporter;
+        if (!exporter?.export) {
+            throw new Error('The requested SDT exporter is unavailable');
+        }
+        const result = destination === 'obsidian'
+            ? await exporter.export({ ...input, metadata })
+            : await exporter.export(input);
+        if (result?.status === 'exported') recordExportCompleted();
+        return result;
+    }
+    finally {
+        if (runtime.sdtExports.get(reader.itemID) === controller) {
+            runtime.sdtExports.delete(reader.itemID);
+        }
+    }
+}
+
+async function openPdfSelectionAsMarkdown(reader, annotation, report) {
+    const result = await revealPdfSelectionAsMarkdown({
+        reader,
+        annotation,
+        loadSource: loadSelectionSource,
+        rectForBBox: (pageIndex, bbox) => normalizedBBoxToPDFRect(
+            bbox,
+            readerPageViewport(reader, pageIndex)
+        ),
+        queueReveal: queueSelectionReveal,
+        openMarkdown: async itemID => {
+            try {
+                await openItemAsMarkdown(itemID, {
+                    entryPoint: 'reader-selection',
+                });
+                return finishSelectionReveal(itemID);
+            }
+            catch (error) {
+                runtime.pendingSelectionReveals?.delete(itemID);
+                throw error;
+            }
+        },
+    });
+    if (result.status !== 'opened') {
+        report(runtimeTranslate('readerSelection.unresolved'));
+    }
+    return result;
+}
+
+function queueSelectionReveal(itemID, sourceRange) {
+    runtime.pendingSelectionReveals?.set(itemID, sourceRange);
+}
+
+function consumeSelectionRevealChanges(itemID, model) {
+    const sourceRange = runtime.pendingSelectionReveals?.get(itemID);
+    if (!sourceRange) return {};
+    runtime.pendingSelectionReveals.delete(itemID);
+    const target = selectionRevealChanges(model, sourceRange);
+    if (!target) return {};
+    return {
+        translationView: target.view,
+        revealMarkdownOffset: target.offset,
+        ...(Number.isSafeInteger(target.to) && target.to > target.offset
+            ? { revealMarkdownTo: target.to }
+            : {}),
+        ...(target.view !== 'original' ? { correctionMode: false } : {}),
+    };
+}
+
+function applyPendingSelectionReveal(itemID) {
+    const presentation = runtime.presenter?.get(itemID);
+    if (!presentation || presentation.closed) {
+        runtime.pendingSelectionReveals?.delete(itemID);
+        return false;
+    }
+    if (presentation.model?.status !== 'ready'
+        || presentation.model.renderMode === 'html') {
+        return false;
+    }
+    const changes = consumeSelectionRevealChanges(itemID, presentation.model);
+    if (!Object.keys(changes).length) return false;
+    runtime.presenter.update(presentation, changes);
+    return true;
+}
+
+function finishSelectionReveal(itemID) {
+    if (applyPendingSelectionReveal(itemID)) return true;
+    if (!runtime.pendingSelectionReveals?.has(itemID)) return true;
+    const presentation = runtime.presenter?.get(itemID);
+    if (presentation?.model?.status === 'ready') {
+        runtime.pendingSelectionReveals.delete(itemID);
+        return false;
+    }
+    return true;
+}
+
+async function loadSelectionSource(itemID) {
+    const presentation = runtime.presenter?.get(itemID);
+    const model = presentation?.model;
+    if (model?.status === 'ready'
+        && model.renderMode !== 'html'
+        && Array.isArray(model.sourceMap)
+        && typeof model.markdown === 'string') {
+        return {
+            markdown: model.markdown,
+            sourceMap: model.sourceMap,
+            documentLength: model.markdown.length,
+        };
+    }
+    const run = runtime.conversionRuns?.get?.(itemID);
+    if (run?.promise) {
+        try {
+            await run.promise;
+        }
+        catch {
+            return null;
+        }
+        return loadSelectionSource(itemID);
+    }
+    if (!getMinerUCacheEnabled(Zotero) || !runtime.cache || !runtime.revisionStore) return null;
+    const item = Zotero.Items?.get?.(itemID) || await Zotero.Items?.getAsync?.(itemID);
+    const imported = runtime.importReadiness
+        ? await runtime.importReadiness.validate(item) : { selected: false };
+    const cacheKey = imported.selected ? imported.cacheKey : runtime.readiness?.cacheKeyFor?.(
+        readinessItem(item), currentConversionParserProfile()
+    );
+    if (typeof cacheKey !== 'string') return null;
+    const cached = await runtime.cache.get(cacheKey);
+    if (!cached || typeof cached.markdown !== 'string' || !Array.isArray(cached.sourceMap)) {
+        return null;
+    }
+    const baseSource = {
+        markdown: cached.markdown,
+        sourceMap: cached.sourceMap,
+        documentLength: cached.markdown.length,
+    };
+    let stored;
+    try {
+        stored = await runtime.revisionStore.load(cacheKey);
+    }
+    catch (error) {
+        // A document whose corrections cannot be read opens with the original
+        // result, so the selection maps onto that text.
+        logMkteroError(error);
+        return baseSource;
+    }
+    if (!stored) return baseSource;
+    try {
+        const corrected = snapshotStoredMarkdownRevision(stored, cacheKey);
+        if (typeof corrected.markdown !== 'string' || !Array.isArray(corrected.sourceMap)) {
+            return null;
+        }
+        return {
+            markdown: corrected.markdown,
+            sourceMap: corrected.sourceMap,
+            documentLength: corrected.markdown.length,
+        };
+    }
+    catch (error) {
+        logMkteroError(error);
+        return isInvalidMarkdownRevisionError(error) ? baseSource : null;
+    }
+}
+
+function showSelectionNotice(message) {
+    const progressWindow = new Zotero.ProgressWindow();
+    progressWindow.changeHeadline(runtimeTranslate('toolbar.openMarkdown'));
+    progressWindow.addDescription(message);
+    progressWindow.show();
+    progressWindow.startCloseTimer(4000);
+}
+
+function runtimeTranslate(key, variables) {
+    return runtime.localization?.t(key, variables)
+        ?? translateEnglish(key, variables);
+}
+
+function userFacingError(error) {
+    if (error?.code === 'SDT_EXPORT_BUSY') {
+        return runtimeTranslate('error.sdtExportBusy');
+    }
+    if (String(error?.code || '').startsWith('SDT_')) {
+        return runtimeTranslate('error.sdtUnavailable');
+    }
+    if (error?.code === 'CITATION_PARENT_REQUIRED') {
+        return runtimeTranslate('error.citationParentRequired');
+    }
+    if (error instanceof MinerUConfigurationError) {
+        return runtimeTranslate('error.apiTokenMissing');
+    }
+    if (error instanceof MistralConfigurationError) {
+        return runtimeTranslate('error.apiTokenMissing');
+    }
+    return localizeConversionError(error, runtimeTranslate);
+}
+
+function initializeCitationGraph(localization) {
+    if (typeof Zotero.Search !== 'function') return;
+    try {
+        const citationCache = createZoteroCitationGraphCache({
+            zotero: Zotero,
+            ioUtils: IOUtils,
+            pathUtils: PathUtils,
+        });
+        const citationLibrary = createZoteroCitationLibrary(Zotero, {
+            hasMarkdownForItem: item => {
+                const index = runtime.markdownReadinessIndex;
+                if (!index || !item?.getAttachments) return false;
+                try {
+                    const atts = item.getAttachments();
+                    return Array.isArray(atts) && atts.some(id => index.isReady?.(id));
+                }
+                catch {
+                    return false;
+                }
+            },
+        });
+        const rateLimiters = createProviderRateLimiters();
+        const pdfReferencesProvider = new PdfReferencesProvider({
+            getCachedReferencesForItem: async itemID => {
+                if (!itemID || !runtime.paperReferencesCache?.get) return null;
+                try {
+                    const direct = await runtime.paperReferencesCache.get(itemID);
+                    if (Array.isArray(direct?.references) && direct.references.length) {
+                        return direct.references;
+                    }
+                    const item = Zotero.Items?.get?.(itemID)
+                        || await Zotero.Items?.getAsync?.(itemID);
+                    const att = item?.isPDFAttachment?.()
+                        ? item
+                        : await item?.getBestAttachment?.();
+                    if (att?.id && att.id !== itemID) {
+                        const attCached = await runtime.paperReferencesCache.get(att.id);
+                        if (Array.isArray(attCached?.references) && attCached.references.length) {
+                            return attCached.references;
+                        }
+                    }
+                }
+                catch {
+                    // Fall back to Markdown extraction below
+                }
+                return null;
+            },
+            getMarkdownForItem: async itemID => {
+                if (!itemID || typeof runtime.extractor?.readCached !== 'function') return '';
+                try {
+                    const direct = await runtime.extractor.readCached(itemID);
+                    if (direct?.markdown) return direct.markdown;
+                }
+                catch {
+                    // Try child PDF attachment below
+                }
+                try {
+                    const item = Zotero.Items?.get?.(itemID)
+                        || await Zotero.Items?.getAsync?.(itemID);
+                    const att = item?.isPDFAttachment?.()
+                        ? item
+                        : await item?.getBestAttachment?.();
+                    if (att?.id) {
+                        const cached = await runtime.extractor.readCached(att.id);
+                        if (cached?.markdown) return cached.markdown;
+                    }
+                }
+                catch {
+                    // Non-fatal: PDF provider falls back to external providers
+                }
+                return '';
+            },
+        });
+        const citationGraph = new CitationGraph({
+            library: citationLibrary,
+            providers: [{
+                id: 'pdf',
+                client: pdfReferencesProvider,
+                getAPIKey: () => '',
+            }, {
+                id: 'semantic-scholar',
+                client: new SemanticScholarClient({
+                    createAbortController: createZoteroAbortController,
+                    requestTimeoutMs: 12_000,
+                    maxRetryAttempts: 2,
+                    rateLimiter: rateLimiters.semanticScholar,
+                    getApiKey: () => getCitationProviderSettings(Zotero).s2ApiKey,
+                }),
+                getAPIKey: () => getCitationProviderSettings(Zotero).s2ApiKey,
+            }, {
+                id: 'open-citations',
+                client: new OpenCitationsClient({
+                    createAbortController: createZoteroAbortController,
+                    maxRetryAttempts: 2,
+                }),
+                getAPIKey: () => '',
+            }, {
+                id: 'openalex',
+                client: new OpenAlexClient({
+                    createAbortController: createZoteroAbortController,
+                    requestTimeoutMs: 12_000,
+                    maxRetryAttempts: 2,
+                    rateLimiter: rateLimiters.openalex,
+                    getEmail: () => getCitationProviderSettings(Zotero).openalexEmail,
+                    getApiKey: () => getCitationProviderSettings(Zotero).openalexApiKey,
+                }),
+                getAPIKey: () => getCitationProviderSettings(Zotero).openalexApiKey,
+            }, {
+                id: 'crossref',
+                client: new CrossrefClient({
+                    createAbortController: createZoteroAbortController,
+                    requestTimeoutMs: 12_000,
+                    maxRetryAttempts: 2,
+                    rateLimiter: rateLimiters.crossref,
+                }),
+                getAPIKey: () => getCitationProviderSettings(Zotero).openalexEmail,
+            }, {
+                id: 'scopus',
+                client: new ScopusClient({
+                    createAbortController: createZoteroAbortController,
+                    requestTimeoutMs: 12_000,
+                    maxRetryAttempts: 2,
+                    rateLimiter: rateLimiters.scopus,
+                    getInstToken: () => getCitationProviderSettings(Zotero).scopusInstToken,
+                    getApiKey: () => getCitationProviderSettings(Zotero).scopusApiKey,
+                }),
+                getAPIKey: () => getCitationProviderSettings(Zotero).scopusApiKey,
+            }],
+            cache: citationCache,
+            createCacheKey: createCitationCacheKey,
+            onCacheError: error => logMkteroError(error),
+        });
+        citationGraph.includeExternal = true;
+        const workspaceStore = createZoteroWorkspaceStore({
+            zotero: Zotero,
+            ioutils: IOUtils,
+            pathUtils: PathUtils,
+        });
+        runtime.citationCache = citationCache;
+        runtime.citationLibrary = citationLibrary;
+        runtime.citationGraph = citationGraph;
+        runtime.citationWorkspaceStore = workspaceStore;
+        runtime.citationPresenter = new CitationGraphTabPresenter({
+            zotero: Zotero,
+            rootURI: runtime.rootURI || '',
+            graph: citationGraph,
+            library: citationLibrary,
+            workspaceStore,
+            includeCitedBy: true,
+            includeExternal: true,
+            bookFetchers: () => detectBookFetchers(Zotero),
+            customActionsRules: () => detectActionsTagsRules(Zotero),
+            getPreferredCustomRuleID: () => getCustomActionsTagsRule(Zotero),
+            onRunCustomAction: async (node, ruleID) => triggerActionsTagsRule({
+                zotero: Zotero,
+                ruleID,
+                itemID: node?.itemID,
+            }),
+            onFindFullText: async node => triggerZoteroFindFullText({
+                zotero: Zotero,
+                itemID: node?.itemID,
+            }),
+            onListCollections: libraryID => listZoteroCollections(Zotero, libraryID),
+            onSaveToCollection: async ({
+                libraryID,
+                parentCollectionID,
+                subcollectionName,
+                nodes,
+                seeds,
+                includeSeeds,
+                linkRelated,
+                importMissing,
+                runFindFullText,
+                onImportPaper,
+                onProgress,
+            } = {}) => saveGraphNodesToSubcollection({
+                zotero: Zotero,
+                libraryID,
+                parentCollectionID,
+                subcollectionName,
+                nodes,
+                seeds,
+                includeSeeds,
+                linkRelated,
+                importMissing,
+                runFindFullText,
+                importPaper: onImportPaper,
+                findFullTextFn: async ({ itemID }) => triggerZoteroFindFullText({
+                    zotero: Zotero,
+                    itemID,
+                }),
+                onProgress,
+            }),
+            onSaveWorkspaceSummaryToObsidian: async workspace => {
+                const vaultPath = String(getObsidianVaultPath(Zotero) || '').trim();
+                if (!vaultPath || !workspace) return '';
+                const safeName = String(workspace.name || 'Citation Graph Workspace')
+                    .replace(/[\\/:*?"<>|]/g, '-')
+                    .replace(/\s+/g, ' ')
+                    .trim() || 'Citation Graph Workspace';
+                const graphsDir = PathUtils.join(vaultPath, '_Graphs');
+                await IOUtils.makeDirectory(graphsDir, { createAncestors: true, ignoreExisting: true });
+                const jsonFileName = `${safeName}.graph.json`;
+                const mdPath = PathUtils.join(graphsDir, `${safeName}.md`);
+                const jsonPath = PathUtils.join(graphsDir, jsonFileName);
+                await IOUtils.writeUTF8(jsonPath, serializeWorkspaceJSON(workspace));
+                await IOUtils.writeUTF8(mdPath, createWorkspaceMarkdownSummary(workspace, { jsonFileName }));
+                return mdPath;
+            },
+            onOpenPaper: openCitationPaperWithMktero,
+            onOpenPDF: openCitationPaperPDF,
+            onOpenBeside: async node => {
+                await openCitationPaperWithMktero(node);
+            },
+            onLoadSideReader: async (match, options) => {
+                const sideActions = createTabSideReaderActions();
+                return sideActions.onLoadSideReader(match, options);
+            },
+            onFetchBook: async (provider, node) => fetchBookWithPlugin(provider, node),
+            onExportLitMap: async ({ seeds, nodes, edges, ownerWindow }) => {
+                if (!runtime.obsidianExporter?.exportLitMap) {
+                    throw new Error('Obsidian exporter unavailable');
+                }
+                const savedVault = getObsidianVaultPath(Zotero);
+                return runtime.obsidianExporter.exportLitMap({
+                    ownerWindow: ownerWindow || Zotero.getMainWindow?.(),
+                    seeds,
+                    nodes,
+                    edges,
+                    vaultPath: savedVault,
+                });
+            },
+            onExportCanvas: async ({ seeds, nodes, edges, ownerWindow }) => {
+                if (!runtime.obsidianExporter?.exportCanvas) {
+                    throw new Error('Obsidian canvas exporter unavailable');
+                }
+                const savedVault = getObsidianVaultPath(Zotero);
+                return runtime.obsidianExporter.exportCanvas({
+                    ownerWindow: ownerWindow || Zotero.getMainWindow?.(),
+                    seeds,
+                    nodes,
+                    edges,
+                    vaultPath: savedVault,
+                });
+            },
+            onGetCitationContexts: async (targetNode, activeSeeds = []) => {
+                for (const seedNode of activeSeeds) {
+                    if (!seedNode?.itemID) continue;
+                    try {
+                        const att = await findCitationPaperPDFAttachment(Zotero, seedNode);
+                        if (!att?.id) continue;
+                        const cached = (await readCachedSDTDocument(att.id).catch(() => null))
+                            || (runtime.extractor?.readCached ? await runtime.extractor.readCached(att.id).catch(() => null) : null);
+                        if (!cached?.markdown) continue;
+                        const snippets = extractCitationContexts(cached.markdown, targetNode, { maxSnippets: 3 });
+                        if (snippets.length) return snippets;
+                    }
+                    catch {}
+                }
+                return [];
+            },
+            resolveObsidianPathForNode: async node => {
+                if (!runtime.obsidianExporter?.findExportedNote || !node) return null;
+                let itemKey = '';
+                let libraryID = '';
+                if (!node.external && node.itemID) {
+                    try {
+                        const item = await Zotero.Items.getAsync(node.itemID);
+                        itemKey = item?.key || '';
+                        libraryID = item?.libraryID ?? '';
+                    }
+                    catch {}
+                }
+                return runtime.obsidianExporter.findExportedNote({
+                    vaultPath: getObsidianVaultPath(Zotero),
+                    title: node.title || '',
+                    itemKey,
+                    libraryID,
+                });
+            },
+            onOpenInObsidian: async node => {
+                if (!runtime.obsidianExporter?.findExportedNote || !node) return;
+                let itemKey = '';
+                let libraryID = '';
+                if (!node.external && node.itemID) {
+                    try {
+                        const item = await Zotero.Items.getAsync(node.itemID);
+                        itemKey = item?.key || '';
+                        libraryID = item?.libraryID ?? '';
+                    }
+                    catch {}
+                }
+                const found = await runtime.obsidianExporter.findExportedNote({
+                    vaultPath: getObsidianVaultPath(Zotero),
+                    title: node.title || '',
+                    itemKey,
+                    libraryID,
+                });
+                if (!found?.notePath) {
+                    throw new Error('This paper has not been exported to your Obsidian vault yet.');
+                }
+                const uri = `obsidian://open?path=${encodeURIComponent(found.notePath)}`;
+                if (typeof Zotero.launchURL === 'function') {
+                    Zotero.launchURL(uri);
+                }
+                else {
+                    Zotero.getMainWindow?.()?.open?.(uri);
+                }
+            },
+            onImportPaper: async (node, { libraryID, sourceItemID, relationKind, skipAutoFindFullText = false } = {}) => {
+                const importService = runtime.referenceImportService;
+                if (!importService?.importReference) {
+                    throw new Error('Reference import service unavailable');
+                }
+                const targetSourceItemID = sourceItemID
+                    || runtime.citationPresenter?.presentation?.sourceItemID
+                    || null;
+                const targetLibraryID = libraryID
+                    ?? runtime.citationPresenter?.presentation?.libraryID
+                    ?? null;
+                const isBook = node?.itemType === 'book' || node?.itemType === 'bookSection' || Boolean(node?.isbn);
+                const result = await importService.importReference(
+                    {
+                        paperID: node?.paperID || '',
+                        doi: node?.doi || '',
+                        arxivID: node?.arxivID || '',
+                        isbn: node?.isbn || '',
+                        openAlexID: node?.openAlexID || '',
+                        title: node?.title || '',
+                        authors: Array.isArray(node?.authors) ? node.authors : [],
+                        year: node?.year || 0,
+                        venue: node?.venue || '',
+                        pdfURL: node?.pdfURL || '',
+                        abstract: node?.abstract || '',
+                        sources: Array.isArray(node?.sources) ? node.sources : [],
+                        identifiers: {
+                            doi: node?.doi || '',
+                            arxivID: node?.arxivID || '',
+                            isbn: node?.isbn || '',
+                            openAlexID: node?.openAlexID || '',
+                            pdfURL: node?.pdfURL || '',
+                        },
+                        metadata: node?.title
+                            ? {
+                                itemType: node?.itemType || (isBook ? 'book' : 'journalArticle'),
+                                title: node.title,
+                                year: node?.year || 0,
+                                authors: Array.isArray(node?.authors) ? node.authors : [],
+                                publisher: node?.venue || '',
+                                abstract: node?.abstract || '',
+                                url: node?.doi ? `https://doi.org/${node.doi}` : (node?.pdfURL || ''),
+                            }
+                            : null,
+                    },
+                    {
+                        targetLibraryID,
+                        sourceItemID: targetSourceItemID,
+                        relationKind: relationKind === 'cited-by'
+                            ? 'cited-by'
+                            : 'reference',
+                        linkRelated: true,
+                        addToSubcollection: false,
+                        allowMetadataFallback: true,
+                    }
+                );
+                if (result?.status === 'failed') {
+                    throw new Error(result.errorCode || 'REFERENCE_IMPORT_FAILED');
+                }
+                const importedItemID = result?.importedItemID || result?.match?.itemID || result?.selectedMatches?.[0]?.itemID || null;
+                const hasPDF = Boolean(result?.match?.hasPDF || result?.selectedMatches?.[0]?.hasPDF || result?.state === 'imported');
+                if (!skipAutoFindFullText && !hasPDF && importedItemID && getAutoFindFullText(Zotero)) {
+                    void triggerZoteroFindFullText({ zotero: Zotero, itemID: importedItemID }).catch(() => {});
+                }
+                return {
+                    ...result,
+                    itemID: importedItemID,
+                    hasPDF,
+                    alreadyExisted: Boolean(result?.alreadyExisted),
+                };
+            },
+            getLibraryName: libraryID => (
+                Zotero.Libraries?.get?.(libraryID)?.name
+                || runtimeTranslate('graph.title')
+            ),
+            createAbortController: createZoteroAbortController,
+            localization,
+        });
+    }
+    catch (error) {
+        logMkteroError(error);
+        runtime.citationCache = null;
+        runtime.citationLibrary = null;
+        runtime.citationGraph = null;
+        runtime.citationPresenter = null;
+    }
+}
+
+function initializeReferenceImport() {
+    try {
+        const referenceLibrary = createZoteroReferenceLibrary(Zotero);
+        const semanticScholarClient = new SemanticScholarClient({
+            createAbortController: createZoteroAbortController,
+            requestTimeoutMs: 12_000,
+            maxRetryAttempts: 2,
+        });
+        const openAlexClient = new OpenAlexClient({
+            createAbortController: createZoteroAbortController,
+            requestTimeoutMs: 12_000,
+            maxRetryAttempts: 2,
+            getEmail: () => getCitationProviderSettings(Zotero).openalexEmail,
+        });
+        const crossrefClient = new CrossrefClient({
+            createAbortController: createZoteroAbortController,
+            requestTimeoutMs: 10_000,
+            maxRetryAttempts: 1,
+        });
+        let paperReferencesCache = null;
+        try {
+            paperReferencesCache = createZoteroPaperReferencesCache({
+                zotero: Zotero,
+                ioUtils: IOUtils,
+                pathUtils: PathUtils,
+            });
+        }
+        catch {
+            paperReferencesCache = null;
+        }
+        const openAccessResolver = createOpenAccessResolver({
+            semanticScholarClient,
+            openAlexClient,
+            getSemanticScholarAPIKey: () => getCitationProviderSettings(Zotero).s2ApiKey,
+            getOpenAlexAPIKey: () => getCitationProviderSettings(Zotero).openalexApiKey,
+        });
+        const referenceImportService = createReferenceImportService({
+            library: referenceLibrary,
+            openAccessResolver,
+            metadataClient: openAlexClient,
+            crossrefClient,
+            semanticScholarClient,
+            getCachedReference: (itemID, reference) => (
+                runtime.paperReferencesService?.lookupCachedReference?.(itemID, reference)
+            ),
+            createAbortController: createZoteroAbortController,
+        });
+        const scopusClient = new ScopusClient({
+            createAbortController: createZoteroAbortController,
+            requestTimeoutMs: 12_000,
+            maxRetryAttempts: 1,
+            getInstToken: () => getCitationProviderSettings(Zotero).scopusInstToken,
+        });
+        const paperReferencesService = createPaperReferencesService({
+            crossrefClient,
+            openAlexClient,
+            semanticScholarClient,
+            scopusClient,
+            persistentCache: paperReferencesCache,
+            getScopusApiKey: () => getCitationProviderSettings(Zotero).scopusApiKey,
+            getScopusInstToken: () => getCitationProviderSettings(Zotero).scopusInstToken,
+            getOpenAlexApiKey: () => getCitationProviderSettings(Zotero).openalexApiKey,
+            getOpenAlexEmail: () => getCitationProviderSettings(Zotero).openalexEmail,
+            getS2ApiKey: () => getCitationProviderSettings(Zotero).s2ApiKey,
+        });
+        runtime.referenceLibrary = referenceLibrary;
+        runtime.referenceImportService = referenceImportService;
+        runtime.paperReferencesCache = paperReferencesCache;
+        runtime.paperReferencesService = paperReferencesService;
+        runtime.disposeReferenceObserver = registerReferenceIndexObserver(
+            Zotero,
+            () => referenceImportService.invalidate(),
+            error => logMkteroError(error)
+        );
+    }
+    catch (error) {
+        logMkteroError(error);
+        runtime.referenceLibrary = null;
+        runtime.referenceImportService = null;
+        runtime.paperReferencesService = null;
+    }
+}
+
+function registerReferenceIndexObserver(zotero, onChange, onError) {
+    if (typeof zotero?.Notifier?.registerObserver !== 'function') {
+        return () => {};
+    }
+    let active = true;
+    const observer = {
+        notify(_event, type) {
+            if (!active || type !== 'item') return;
+            try {
+                onChange?.();
+            }
+            catch (error) {
+                onError?.(error);
+            }
+        },
+    };
+    const observerID = zotero.Notifier.registerObserver(
+        observer,
+        ['item'],
+        'dinhtree-reference-index'
+    );
+    return () => {
+        if (!active) return;
+        active = false;
+        zotero.Notifier.unregisterObserver?.(observerID);
+    };
+}

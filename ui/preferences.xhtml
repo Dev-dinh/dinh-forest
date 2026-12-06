@@ -1,0 +1,1085 @@
+<vbox id="mktero-preferences-pane"
+      class="main-section"
+      xmlns:html="http://www.w3.org/1999/xhtml">
+    <html:div class="mktero-pref-tablist"
+              id="mktero-pref-tablist"
+              role="tablist">
+        <html:button id="mktero-tab-general"
+                     class="mktero-pref-tab"
+                     type="button"
+                     role="tab"
+                     aria-selected="false"
+                     aria-controls="mktero-general-section"
+                     tabindex="-1">
+            <html:span class="mktero-pref-tab-icon"
+                       data-tab-icon="settings"
+                       aria-hidden="true"></html:span>
+            <html:span data-i18n="preferences.tab.general"></html:span>
+        </html:button>
+        <html:button id="mktero-tab-features"
+                     class="mktero-pref-tab"
+                     type="button"
+                     role="tab"
+                     aria-selected="true"
+                     aria-controls="mktero-features-section"
+                     tabindex="0">
+            <html:span class="mktero-pref-tab-icon"
+                       data-tab-icon="sparkles"
+                       aria-hidden="true"></html:span>
+            <html:span data-i18n="preferences.tab.conversion"></html:span>
+        </html:button>
+        <html:button id="mktero-tab-ai"
+                     class="mktero-pref-tab"
+                     type="button"
+                     role="tab"
+                     aria-selected="false"
+                     aria-controls="mktero-ai-section"
+                     tabindex="-1">
+            <html:span class="mktero-pref-tab-icon"
+                       data-tab-icon="languages"
+                       aria-hidden="true"></html:span>
+            <html:span data-i18n="preferences.tab.ai"></html:span>
+        </html:button>
+        <html:button id="mktero-tab-citations"
+                     class="mktero-pref-tab"
+                     type="button"
+                     role="tab"
+                     aria-selected="false"
+                     aria-controls="mktero-citations-section"
+                     tabindex="-1">
+            <html:span class="mktero-pref-tab-icon"
+                       data-tab-icon="network"
+                       aria-hidden="true"></html:span>
+            <html:span data-i18n="preferences.tab.citations"></html:span>
+        </html:button>
+    </html:div>
+
+    <html:div id="mktero-general-section"
+              class="mktero-preferences-section"
+              role="tabpanel"
+              aria-labelledby="mktero-tab-general"
+              hidden="hidden">
+        <html:div class="mktero-settings-card">
+            <html:div class="mktero-setting-row mktero-reader-font-row">
+                <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-reader-font-size">
+                        <html:strong data-i18n="preferences.reader.fontSizeLabel"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-reader-font-size-help"
+                                class="mktero-visually-hidden"
+                                data-i18n="preferences.reader.fontSizeHelp"></html:small>
+                </html:div>
+                <html:div class="mktero-reader-font-control mktero-reader-slider-control">
+                    <html:input id="mktero-reader-font-size"
+                                type="range"
+                                min="14"
+                                max="28"
+                                step="1"
+                                value="18"
+                                preference="extensions.mktero.readerFontSize"
+                                aria-describedby="mktero-reader-font-size-help mktero-reader-font-size-value" />
+                    <html:output id="mktero-reader-font-size-value"
+                                 for="mktero-reader-font-size"
+                                 aria-live="polite">18 px</html:output>
+                </html:div>
+            </html:div>
+            <html:div class="mktero-setting-row mktero-reader-font-row">
+                <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-reader-font-family">
+                        <html:strong data-i18n="preferences.reader.fontFamilyLabel"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-reader-font-family-help"
+                                class="mktero-visually-hidden"
+                                data-i18n="preferences.reader.fontFamilyHelp"></html:small>
+                </html:div>
+                <html:div class="mktero-reader-font-control">
+                    <html:select id="mktero-reader-font-family"
+                                 preference="extensions.mktero.readerFont"
+                                 aria-describedby="mktero-reader-font-family-help">
+                        <html:option value="system-serif" data-i18n="viewer.fontSystemSerif">System serif</html:option>
+                        <html:option value="georgia" data-i18n="viewer.fontGeorgia">Georgia</html:option>
+                        <html:option value="cambria" data-i18n="viewer.fontCambria">Cambria</html:option>
+                        <html:option value="times-new-roman" data-i18n="viewer.fontTimesNewRoman">Times New Roman</html:option>
+                    </html:select>
+                </html:div>
+            </html:div>
+            <html:div class="mktero-setting-row mktero-reader-font-row">
+                <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-reader-line-height">
+                        <html:strong data-i18n="preferences.reader.lineHeightLabel"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-reader-line-height-help"
+                                class="mktero-visually-hidden"
+                                data-i18n="preferences.reader.lineHeightHelp"></html:small>
+                </html:div>
+                <html:div class="mktero-reader-font-control">
+                    <html:select id="mktero-reader-line-height"
+                                 preference="extensions.mktero.readerLineHeight"
+                                 aria-describedby="mktero-reader-line-height-help">
+                        <html:option value="tight" data-i18n="viewer.lineHeightTight">Tight</html:option>
+                        <html:option value="standard" data-i18n="viewer.lineHeightStandard">Standard</html:option>
+                        <html:option value="loose" data-i18n="viewer.lineHeightLoose">Loose</html:option>
+                    </html:select>
+                </html:div>
+            </html:div>
+            <html:div class="mktero-setting-row mktero-reader-font-row">
+                <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-reader-width">
+                        <html:strong data-i18n="preferences.reader.widthLabel"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-reader-width-help"
+                                class="mktero-visually-hidden"
+                                data-i18n="preferences.reader.widthHelp"></html:small>
+                </html:div>
+                <html:div class="mktero-reader-font-control">
+                    <html:select id="mktero-reader-width"
+                                 preference="extensions.mktero.readerWidth"
+                                 aria-describedby="mktero-reader-width-help">
+                        <html:option value="narrow" data-i18n="viewer.widthNarrow">Narrow</html:option>
+                        <html:option value="standard" data-i18n="viewer.widthStandard">Standard</html:option>
+                        <html:option value="wide" data-i18n="viewer.widthWide">Wide</html:option>
+                    </html:select>
+                </html:div>
+            </html:div>
+            <html:div class="mktero-setting-row mktero-reader-font-row">
+                <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-reader-alignment">
+                        <html:strong data-i18n="preferences.reader.alignmentLabel"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-reader-alignment-help"
+                                class="mktero-visually-hidden"
+                                data-i18n="preferences.reader.alignmentHelp"></html:small>
+                </html:div>
+                <html:div class="mktero-reader-font-control">
+                    <html:select id="mktero-reader-alignment"
+                                 preference="extensions.mktero.readerAlignment"
+                                 aria-describedby="mktero-reader-alignment-help">
+                        <html:option value="start" data-i18n="viewer.alignmentStart">Left</html:option>
+                        <html:option value="justify" data-i18n="viewer.alignmentJustify">Justified</html:option>
+                    </html:select>
+                </html:div>
+            </html:div>
+
+            <html:label class="mktero-setting-row mktero-switch-row"
+                        for="mktero-reader-source-peek">
+                <html:span class="mktero-setting-copy">
+                    <html:strong data-i18n="preferences.reader.sourcePeekLabel"></html:strong>
+                    <html:small data-i18n="preferences.reader.sourcePeekHelp"></html:small>
+                </html:span>
+                <html:span class="mktero-switch-control">
+                    <html:input id="mktero-reader-source-peek"
+                                class="mktero-switch-input"
+                                type="checkbox"
+                                role="switch"
+                                preference="extensions.mktero.readerSourcePeek" />
+                    <html:span class="mktero-switch" aria-hidden="true"></html:span>
+                </html:span>
+            </html:label>
+
+            <html:label class="mktero-setting-row mktero-switch-row"
+                        for="mktero-cache-enabled">
+                <html:span class="mktero-setting-copy">
+                    <html:strong data-i18n="preferences.cache.reuseLabel"></html:strong>
+                    <html:small data-i18n="preferences.cache.reuseHelp"></html:small>
+                </html:span>
+                <html:span class="mktero-switch-control">
+                    <html:input id="mktero-cache-enabled"
+                                class="mktero-switch-input"
+                                type="checkbox"
+                                role="switch"
+                                preference="extensions.dinhtree.cacheEnabled" />
+                    <html:span class="mktero-switch" aria-hidden="true"></html:span>
+                </html:span>
+            </html:label>
+
+            <html:div class="mktero-setting-row mktero-obsidian-vault-row">
+                <html:div class="mktero-setting-copy">
+                    <html:strong data-i18n="preferences.obsidian.vaultLabel"></html:strong>
+                    <html:small id="mktero-obsidian-vault-help"
+                                hidden="hidden"></html:small>
+                </html:div>
+                <html:button id="mktero-obsidian-vault-browse"
+                             class="mktero-button mktero-button-outline"
+                             type="button"
+                             data-i18n="preferences.obsidian.browse"></html:button>
+            </html:div>
+
+            <html:div class="mktero-setting-row mktero-cache-usage-row">
+                <html:div class="mktero-setting-copy">
+                    <html:strong data-i18n="preferences.cache.usageLabel"></html:strong>
+                    <html:small id="mktero-cache-status"
+                                role="status"
+                                aria-live="polite"
+                                aria-busy="true"
+                                data-i18n="preferences.cache.calculating"></html:small>
+                </html:div>
+                <html:button id="mktero-clear-cache"
+                             class="mktero-button mktero-button-outline"
+                             type="button"
+                             data-i18n="preferences.cache.clear"></html:button>
+            </html:div>
+
+            <html:div class="mktero-setting-row">
+                <html:div class="mktero-setting-copy">
+                    <html:strong data-i18n="preferences.cache.cleanup.title"></html:strong>
+                    <html:details id="mktero-cache-cleanup-details" class="mktero-cache-cleanup-details">
+                        <html:summary data-i18n="preferences.cache.cleanup.details"></html:summary>
+                        <html:small id="mktero-cache-cleanup-status"
+                                    role="status"
+                                    aria-live="polite"
+                                    aria-busy="false"
+                                    data-i18n="preferences.cache.cleanup.waiting"></html:small>
+                    </html:details>
+                </html:div>
+                <html:button id="mktero-cache-cleanup-retry"
+                             class="mktero-button mktero-button-outline"
+                             type="button"
+                             disabled="disabled"
+                             data-i18n="preferences.cache.cleanup.retry"></html:button>
+            </html:div>
+
+            <html:div class="mktero-card-note mktero-alert mktero-alert-muted"
+                      role="note"
+                      data-i18n="preferences.cache.note"></html:div>
+        </html:div>
+    </html:div>
+
+    <html:div id="mktero-features-section"
+              class="mktero-preferences-section"
+              role="tabpanel"
+              aria-labelledby="mktero-tab-features">
+        <html:div id="mktero-conversion-section"
+                  class="mktero-preferences-section">
+            <html:div class="mktero-settings-card">
+                <html:div class="mktero-setting-row mktero-field-row">
+                    <html:div class="mktero-setting-copy">
+                        <html:label for="mktero-conversion-provider">
+                            <html:strong data-i18n="preferences.conversion.providerLabel"></html:strong>
+                        </html:label>
+                    </html:div>
+                    <html:div class="mktero-field-control mktero-field-control-compact">
+                        <html:select id="mktero-conversion-provider"
+                                     preference="extensions.dinhtree.conversionProvider">
+                            <html:option value="mineru" data-i18n="preferences.conversion.provider.mineru"></html:option>
+                            <html:option value="mistral" data-i18n="preferences.conversion.provider.mistral"></html:option>
+                        </html:select>
+                    </html:div>
+                </html:div>
+
+                <html:div id="mktero-account-panel"
+                          class="mktero-account-inline"
+                          hidden="hidden">
+                    <html:section class="mktero-auth-card">
+                        <html:div id="mktero-account-tabs"
+                                  class="mktero-auth-tabs"
+                                  role="tablist"
+                                  aria-label="Account mode">
+                            <html:button id="mktero-account-tab-login"
+                                         class="mktero-auth-tab"
+                                         type="button"
+                                         role="tab"
+                                         aria-selected="true"
+                                         data-i18n="preferences.account.login"></html:button>
+                            <html:button id="mktero-account-tab-register"
+                                         class="mktero-auth-tab"
+                                         type="button"
+                                         role="tab"
+                                         aria-selected="false"
+                                         data-i18n="preferences.account.register"></html:button>
+                        </html:div>
+
+                        <html:div id="mktero-account-signed-in"
+                                  class="mktero-account-signed-in"
+                                  hidden="hidden">
+                            <html:div class="mktero-account-top">
+                                <html:div class="mktero-account-identity">
+                                    <html:span id="mktero-account-avatar"
+                                               class="mktero-account-avatar"
+                                               aria-hidden="true"></html:span>
+                                    <html:div class="mktero-account-identity-copy">
+                                        <html:div class="mktero-account-name-row">
+                                            <html:strong id="mktero-account-signed-in-nickname"></html:strong>
+                                            <html:button id="mktero-account-edit-nickname"
+                                                         class="mktero-account-icon-button"
+                                                         type="button"
+                                                         aria-haspopup="dialog"
+                                                         aria-controls="mktero-account-nickname-dialog"
+                                                         data-i18n-aria-label="preferences.account.nicknameEdit"></html:button>
+                                        </html:div>
+                                        <html:p id="mktero-account-signed-in-email"></html:p>
+                                        <html:p class="mktero-account-member-since">
+                                            <html:span data-i18n="preferences.account.memberSince"></html:span>
+                                            <html:strong id="mktero-account-created"></html:strong>
+                                        </html:p>
+                                    </html:div>
+                                </html:div>
+
+                                <html:div class="mktero-account-actions">
+                                    <html:button id="mktero-account-refresh"
+                                                 class="mktero-account-icon-button mktero-account-refresh"
+                                                 type="button"
+                                                 data-i18n-aria-label="preferences.account.refresh"></html:button>
+                                    <html:button id="mktero-account-logout"
+                                                 class="mktero-button mktero-button-ghost mktero-button-destructive mktero-auth-submit"
+                                                 type="button"
+                                                 data-i18n="preferences.account.logout"></html:button>
+                                </html:div>
+                            </html:div>
+
+                            <html:div class="mktero-account-stats">
+                                <html:article class="mktero-stat-card">
+                                    <html:span id="mktero-stat-total" class="mktero-stat-value">0</html:span>
+                                    <html:span class="mktero-stat-label" data-i18n="preferences.account.stat.total"></html:span>
+                                </html:article>
+                                <html:article class="mktero-stat-card">
+                                    <html:span id="mktero-stat-month" class="mktero-stat-value">0</html:span>
+                                    <html:span class="mktero-stat-label"></html:span>
+                                </html:article>
+                                <html:article class="mktero-stat-card">
+                                    <html:span id="mktero-stat-today" class="mktero-stat-value">0</html:span>
+                                    <html:span class="mktero-stat-label"></html:span>
+                                </html:article>
+                            </html:div>
+                            <html:p id="mktero-account-quota"
+                                    class="mktero-account-quota"
+                                    aria-live="polite"
+                                    hidden="hidden"></html:p>
+                            <html:div class="mktero-account-more-row">
+                                <html:button id="mktero-account-more"
+                                             class="mktero-button mktero-button-link mktero-account-more"
+                                             type="button"
+                                             data-i18n="preferences.account.more"></html:button>
+                            </html:div>
+                        </html:div>
+
+                        <html:div id="mktero-account-form" class="mktero-auth-form">
+                            <html:div id="mktero-account-api-base-row"
+                                      class="mktero-form-field"
+                                      hidden="hidden">
+                                <html:label for="mktero-account-api-base" data-i18n="preferences.account.apiBaseLabel"></html:label>
+                                <html:input id="mktero-account-api-base"
+                                            type="url"
+                                            autocomplete="off"
+                                            spellcheck="false" />
+                            </html:div>
+
+                            <html:div class="mktero-form-field">
+                                <html:label for="mktero-account-email" data-i18n="preferences.account.emailLabel"></html:label>
+                                <html:input id="mktero-account-email"
+                                            type="email"
+                                            autocomplete="username"
+                                            spellcheck="false"
+                                            data-i18n-placeholder="preferences.account.emailPlaceholder"
+                                            data-i18n-aria-label="preferences.account.emailLabel" />
+                            </html:div>
+
+                            <html:div id="mktero-account-code-row"
+                                      class="mktero-form-field"
+                                      hidden="hidden">
+                                <html:label for="mktero-account-code" data-i18n="preferences.account.codeLabel"></html:label>
+                                <html:div class="mktero-input-action">
+                                    <html:input id="mktero-account-code"
+                                                type="text"
+                                                inputmode="numeric"
+                                                maxlength="6"
+                                                autocomplete="one-time-code"
+                                                spellcheck="false"
+                                                data-i18n-placeholder="preferences.account.codePlaceholder"
+                                                data-i18n-aria-label="preferences.account.codeLabel" />
+                                    <html:button id="mktero-account-send-code"
+                                                 class="mktero-button mktero-button-outline"
+                                                 type="button"
+                                                 data-i18n="preferences.account.sendCode"></html:button>
+                                </html:div>
+                            </html:div>
+
+                            <html:div id="mktero-account-password-row" class="mktero-form-field">
+                                <html:label for="mktero-account-password" data-i18n="preferences.account.passwordLabel"></html:label>
+                                <html:input id="mktero-account-password"
+                                            type="password"
+                                            autocomplete="current-password"
+                                            spellcheck="false"
+                                            data-i18n-placeholder="preferences.account.passwordPlaceholder"
+                                            data-i18n-aria-label="preferences.account.passwordLabel" />
+                            </html:div>
+
+                            <html:div id="mktero-account-password-confirm-row"
+                                      class="mktero-form-field"
+                                      hidden="hidden">
+                                <html:label for="mktero-account-password-confirm" data-i18n="preferences.account.confirmPasswordLabel"></html:label>
+                                <html:input id="mktero-account-password-confirm"
+                                            type="password"
+                                            autocomplete="new-password"
+                                            spellcheck="false"
+                                            data-i18n-placeholder="preferences.account.confirmPasswordPlaceholder"
+                                            data-i18n-aria-label="preferences.account.confirmPasswordLabel" />
+                            </html:div>
+
+                            <html:div id="mktero-account-register-nickname-row"
+                                      class="mktero-form-field"
+                                      hidden="hidden">
+                                <html:label for="mktero-account-register-nickname" data-i18n="preferences.account.nicknameLabel"></html:label>
+                                <html:input id="mktero-account-register-nickname"
+                                            type="text"
+                                            maxlength="32"
+                                            autocomplete="off"
+                                            spellcheck="false"
+                                            data-i18n-placeholder="preferences.account.nicknameOptionalPlaceholder"
+                                            data-i18n-aria-label="preferences.account.nicknameLabel" />
+                            </html:div>
+
+                            <html:button id="mktero-account-forgot"
+                                         class="mktero-link-button mktero-auth-inline-link"
+                                         type="button"
+                                         data-i18n="preferences.account.forgot"></html:button>
+
+                            <html:button id="mktero-account-login"
+                                         class="mktero-button mktero-button-primary mktero-auth-submit"
+                                         type="button"
+                                         data-i18n="preferences.account.login"></html:button>
+                            <html:button id="mktero-account-register"
+                                         class="mktero-button mktero-button-primary mktero-auth-submit"
+                                         type="button"
+                                         hidden="hidden"
+                                         data-i18n="preferences.account.register"></html:button>
+                            <html:p id="mktero-account-status"
+                                    class="mktero-auth-status"
+                                    role="status"
+                                    aria-live="polite"></html:p>
+                        </html:div>
+                    </html:section>
+                </html:div>
+
+                <html:div id="mktero-account-nickname-dialog"
+                          class="mktero-account-dialog-backdrop"
+                          role="dialog"
+                          aria-modal="true"
+                          aria-labelledby="mktero-account-nickname-dialog-title"
+                          hidden="hidden">
+                    <html:div class="mktero-account-dialog-card">
+                        <html:div class="mktero-account-dialog-head">
+                            <html:h2 id="mktero-account-nickname-dialog-title"
+                                     data-i18n="preferences.account.nicknameDialog.title"></html:h2>
+                            <html:button id="mktero-account-nickname-dialog-close"
+                                         class="mktero-account-icon-button"
+                                         type="button"
+                                         data-i18n-aria-label="preferences.account.nicknameDialog.close"></html:button>
+                        </html:div>
+                        <html:div class="mktero-form-field">
+                            <html:label for="mktero-account-nickname" data-i18n="preferences.account.nickname"></html:label>
+                            <html:input id="mktero-account-nickname"
+                                        type="text"
+                                        maxlength="32"
+                                        autocomplete="off"
+                                        spellcheck="false"
+                                        data-i18n-placeholder="preferences.account.nicknamePlaceholder"
+                                        data-i18n-aria-label="preferences.account.nicknameLabel" />
+                        </html:div>
+                        <html:p id="mktero-account-dialog-status"
+                                class="mktero-auth-status"
+                                role="status"
+                                aria-live="polite"></html:p>
+                        <html:div class="mktero-account-dialog-actions">
+                            <html:button id="mktero-account-nickname-dialog-cancel"
+                                         class="mktero-button mktero-button-outline"
+                                         type="button"
+                                         data-i18n="preferences.account.nicknameDialog.cancel"></html:button>
+                            <html:button id="mktero-account-save-nickname"
+                                         class="mktero-button mktero-button-primary"
+                                         type="button"
+                                         data-i18n="preferences.account.saveNickname"></html:button>
+                        </html:div>
+                    </html:div>
+                </html:div>
+
+                <html:div id="mktero-mineru-endpoint-row"
+                          class="mktero-setting-row mktero-field-row"
+                          hidden="hidden">
+                    <html:div class="mktero-setting-copy">
+                        <html:label for="mktero-mineru-endpoint">
+                            <html:strong data-i18n="preferences.conversion.mineruEndpointLabel"></html:strong>
+                        </html:label>
+                        <html:small id="mktero-mineru-endpoint-help"
+                                    data-i18n="preferences.conversion.mineruEndpointHelp"></html:small>
+                    </html:div>
+                    <html:div class="mktero-field-control mktero-field-control-compact">
+                        <html:select id="mktero-mineru-endpoint"
+                                     preference="extensions.dinhtree.mineruEndpoint"
+                                     aria-describedby="mktero-mineru-endpoint-help">
+                            <html:option value="cloud" data-i18n="preferences.conversion.mineruEndpoint.cloud"></html:option>
+                            <html:option value="local" data-i18n="preferences.conversion.mineruEndpoint.local"></html:option>
+                        </html:select>
+                    </html:div>
+                </html:div>
+
+                <html:div id="mktero-mineru-local-base-row"
+                          class="mktero-setting-row mktero-field-row"
+                          hidden="hidden">
+                    <html:div class="mktero-setting-copy">
+                        <html:label for="mktero-mineru-local-base">
+                            <html:strong data-i18n="preferences.conversion.localApiBaseLabel"></html:strong>
+                        </html:label>
+                        <html:small id="mktero-mineru-local-base-help"
+                                    data-i18n="preferences.conversion.localApiBaseHelp"></html:small>
+                    </html:div>
+                    <html:div class="mktero-field-control">
+                        <html:input id="mktero-mineru-local-base"
+                                    type="url"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                    aria-describedby="mktero-mineru-local-base-help" />
+                    </html:div>
+                </html:div>
+
+                <html:div id="mktero-api-key-row"
+                          class="mktero-setting-row mktero-field-row">
+                    <html:div class="mktero-setting-copy">
+                        <html:label for="mktero-api-key">
+                            <html:strong data-i18n="preferences.conversion.apiKeyLabel"></html:strong>
+                        </html:label>
+                        <html:small id="mktero-api-key-help"
+                                    data-i18n="preferences.conversion.apiKeyHelp"></html:small>
+                    </html:div>
+                    <html:div class="mktero-field-control mktero-token-control">
+                        <html:input id="mktero-api-key"
+                                    type="password"
+                                    aria-describedby="mktero-api-key-help mktero-api-key-storage"
+                                    autocomplete="off"
+                                    spellcheck="false" />
+                        <html:div class="mktero-field-meta">
+                            <html:small id="mktero-api-key-storage"
+                                        data-i18n="preferences.conversion.apiKeyStorage"></html:small>
+                            <label is="zotero-text-link"
+                                   id="mktero-api-key-manage"
+                                   href="https://mineru.net/apiManage/token"
+                                   data-i18n="preferences.conversion.apiKeyManage"></label>
+                        </html:div>
+                    </html:div>
+                </html:div>
+
+                <html:div id="mktero-conversion-privacy-note"
+                          class="mktero-card-note mktero-alert mktero-alert-muted"
+                          role="note"
+                          data-i18n="preferences.conversion.privacyNote"></html:div>
+            </html:div>
+        </html:div>
+    </html:div>
+
+    <html:div id="mktero-ai-section"
+              class="mktero-preferences-section"
+              role="tabpanel"
+              aria-labelledby="mktero-tab-ai"
+              hidden="hidden">
+        <html:div class="mktero-settings-card">
+            <html:div id="mktero-ai-settings">
+                <html:div class="mktero-setting-row mktero-field-row">
+                    <html:div class="mktero-setting-copy">
+                        <html:label for="mktero-ai-provider">
+                            <html:strong data-i18n="preferences.ai.providerLabel"></html:strong>
+                        </html:label>
+                    </html:div>
+                    <html:div class="mktero-field-control mktero-provider-control">
+                        <html:button id="mktero-ai-test"
+                                     class="mktero-ai-test-icon mktero-button mktero-button-outline"
+                                     type="button"></html:button>
+                        <html:select id="mktero-ai-provider"
+                                     preference="extensions.mktero.aiProvider">
+                            <html:option value="openai" data-i18n="preferences.ai.provider.openAI"></html:option>
+                            <html:option value="anthropic" data-i18n="preferences.ai.provider.anthropic"></html:option>
+                            <html:option value="google" data-i18n="preferences.ai.provider.google"></html:option>
+                            <html:option value="deepseek" data-i18n="preferences.ai.provider.deepSeek"></html:option>
+                            <html:option value="alibaba" data-i18n="preferences.ai.provider.alibaba"></html:option>
+                            <html:option value="moonshotai" data-i18n="preferences.ai.provider.moonshot"></html:option>
+                            <html:option value="minimax" data-i18n="preferences.ai.provider.miniMax"></html:option>
+                            <html:option value="custom" data-i18n="preferences.ai.provider.custom"></html:option>
+                        </html:select>
+                    </html:div>
+                </html:div>
+
+                <html:div class="mktero-setting-row mktero-field-row">
+                    <html:div class="mktero-setting-copy">
+                        <html:label for="mktero-ai-model">
+                            <html:strong data-i18n="preferences.ai.modelLabel"></html:strong>
+                        </html:label>
+                    </html:div>
+                    <html:div class="mktero-field-control">
+                        <html:input id="mktero-ai-model"
+                                    type="text"
+                                    preference="extensions.mktero.aiModel"
+                                    maxlength="512"
+                                    autocomplete="off"
+                                    spellcheck="false" />
+                    </html:div>
+                </html:div>
+
+                <html:div class="mktero-setting-row mktero-field-row">
+                    <html:div class="mktero-setting-copy">
+                        <html:label for="mktero-ai-api-key">
+                            <html:strong data-i18n="preferences.ai.apiKeyLabel"></html:strong>
+                        </html:label>
+                        <html:small id="mktero-ai-api-key-help"
+                                    data-i18n="preferences.ai.apiKeyHelp"></html:small>
+                    </html:div>
+                    <html:div class="mktero-field-control">
+                        <html:input id="mktero-ai-api-key"
+                                    type="password"
+                                    preference="extensions.mktero.aiApiKey"
+                                    aria-describedby="mktero-ai-api-key-help mktero-ai-api-key-storage"
+                                    maxlength="16384"
+                                    autocomplete="off"
+                                    spellcheck="false" />
+                        <html:small id="mktero-ai-api-key-storage"
+                                    data-i18n="preferences.ai.apiKeyStorage"></html:small>
+                    </html:div>
+                </html:div>
+
+                <html:div class="mktero-setting-row mktero-field-row">
+                    <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-ai-target-language">
+                            <html:strong data-i18n="preferences.ai.targetLanguageLabel"></html:strong>
+                        </html:label>
+                        <html:small class="mktero-visually-hidden"
+                                    data-i18n="preferences.ai.targetLanguageHelp"></html:small>
+                    </html:div>
+                    <html:div class="mktero-field-control mktero-field-control-compact">
+                        <html:select id="mktero-ai-target-language"
+                                     preference="extensions.mktero.aiTargetLanguage">
+                            <html:option value="zh-CN" data-i18n="preferences.ai.language.zhCN"></html:option>
+                            <html:option value="zh-TW" data-i18n="preferences.ai.language.zhTW"></html:option>
+                            <html:option value="ja-JP" data-i18n="preferences.ai.language.jaJP"></html:option>
+                            <html:option value="ko-KR" data-i18n="preferences.ai.language.koKR"></html:option>
+                            <html:option value="es-ES" data-i18n="preferences.ai.language.esES"></html:option>
+                            <html:option value="fr-FR" data-i18n="preferences.ai.language.frFR"></html:option>
+                            <html:option value="pt-BR" data-i18n="preferences.ai.language.ptBR"></html:option>
+                        </html:select>
+                    </html:div>
+                </html:div>
+
+                <html:label class="mktero-setting-row mktero-switch-row"
+                            for="mktero-ai-auto-translate-selection">
+                    <html:span class="mktero-setting-copy">
+                        <html:strong data-i18n="preferences.ai.autoTranslateSelectionLabel"></html:strong>
+                        <html:small data-i18n="preferences.ai.autoTranslateSelectionHelp"></html:small>
+                    </html:span>
+                    <html:span class="mktero-switch-control">
+                        <html:input id="mktero-ai-auto-translate-selection"
+                                    class="mktero-switch-input"
+                                    type="checkbox"
+                                    role="switch"
+                                    preference="extensions.mktero.aiAutoTranslateSelection" />
+                        <html:span class="mktero-switch" aria-hidden="true"></html:span>
+                    </html:span>
+                </html:label>
+
+                <html:label class="mktero-setting-row mktero-switch-row"
+                            for="mktero-ai-streaming">
+                    <html:span class="mktero-setting-copy">
+                        <html:strong data-i18n="preferences.ai.streamingLabel"></html:strong>
+                        <html:small data-i18n="preferences.ai.streamingHelp"></html:small>
+                    </html:span>
+                    <html:span class="mktero-switch-control">
+                        <html:input id="mktero-ai-streaming"
+                                    class="mktero-switch-input"
+                                    type="checkbox"
+                                    role="switch"
+                                    preference="extensions.mktero.aiStreaming" />
+                        <html:span class="mktero-switch" aria-hidden="true"></html:span>
+                    </html:span>
+                </html:label>
+
+                <html:button id="mktero-ai-advanced-toggle"
+                             class="mktero-disclosure"
+                             type="button"
+                             aria-expanded="false"
+                             aria-controls="mktero-ai-advanced">
+                    <html:span data-i18n="preferences.ai.advanced"></html:span>
+                    <html:span class="mktero-disclosure-icon"
+                               aria-hidden="true"></html:span>
+                </html:button>
+
+                <html:div id="mktero-ai-advanced"
+                          class="mktero-ai-advanced"
+                          hidden="hidden">
+                    <html:div id="mktero-ai-moonshot-endpoint-row"
+                              class="mktero-setting-row mktero-field-row"
+                              hidden="hidden">
+                        <html:div class="mktero-setting-copy">
+                            <html:label for="mktero-ai-moonshot-endpoint">
+                                <html:strong data-i18n="preferences.ai.moonshotEndpointLabel"></html:strong>
+                            </html:label>
+                            <html:small id="mktero-ai-moonshot-endpoint-help"
+                                        data-i18n="preferences.ai.moonshotEndpointHelp"></html:small>
+                        </html:div>
+                        <html:div class="mktero-field-control mktero-field-control-compact">
+                            <html:select id="mktero-ai-moonshot-endpoint"
+                                         aria-describedby="mktero-ai-moonshot-endpoint-help">
+                                <html:option value="international" data-i18n="preferences.ai.moonshotEndpoint.international"></html:option>
+                                <html:option value="china" data-i18n="preferences.ai.moonshotEndpoint.china"></html:option>
+                            </html:select>
+                        </html:div>
+                    </html:div>
+
+                    <html:div id="mktero-ai-minimax-endpoint-row"
+                              class="mktero-setting-row mktero-field-row"
+                              hidden="hidden">
+                        <html:div class="mktero-setting-copy">
+                            <html:label for="mktero-ai-minimax-endpoint">
+                                <html:strong data-i18n="preferences.ai.miniMaxEndpointLabel"></html:strong>
+                            </html:label>
+                            <html:small id="mktero-ai-minimax-endpoint-help"
+                                        data-i18n="preferences.ai.miniMaxEndpointHelp"></html:small>
+                        </html:div>
+                        <html:div class="mktero-field-control mktero-field-control-compact">
+                            <html:select id="mktero-ai-minimax-endpoint"
+                                         aria-describedby="mktero-ai-minimax-endpoint-help">
+                                <html:option value="international" data-i18n="preferences.ai.miniMaxEndpoint.international"></html:option>
+                                <html:option value="china" data-i18n="preferences.ai.miniMaxEndpoint.china"></html:option>
+                            </html:select>
+                        </html:div>
+                    </html:div>
+
+                    <html:div id="mktero-ai-alibaba-endpoint-row"
+                              class="mktero-setting-row mktero-field-row"
+                              hidden="hidden">
+                        <html:div class="mktero-setting-copy">
+                            <html:label for="mktero-ai-alibaba-endpoint">
+                                <html:strong data-i18n="preferences.ai.alibabaEndpointLabel"></html:strong>
+                            </html:label>
+                            <html:small id="mktero-ai-alibaba-endpoint-help"
+                                        data-i18n="preferences.ai.alibabaEndpointHelp"></html:small>
+                        </html:div>
+                        <html:div class="mktero-field-control mktero-field-control-compact">
+                            <html:select id="mktero-ai-alibaba-endpoint"
+                                         aria-describedby="mktero-ai-alibaba-endpoint-help">
+                                <html:option value="international" data-i18n="preferences.ai.alibabaEndpoint.international"></html:option>
+                                <html:option value="china" data-i18n="preferences.ai.alibabaEndpoint.china"></html:option>
+                            </html:select>
+                        </html:div>
+                    </html:div>
+
+                    <html:div id="mktero-ai-api-base-row"
+                              class="mktero-setting-row mktero-field-row"
+                              hidden="hidden">
+                        <html:div class="mktero-setting-copy">
+                            <html:label for="mktero-ai-api-base">
+                                <html:strong data-i18n="preferences.ai.apiBaseLabel"></html:strong>
+                            </html:label>
+                            <html:small id="mktero-ai-api-base-help"
+                                        data-i18n="preferences.ai.apiBaseHelp"></html:small>
+                        </html:div>
+                        <html:div class="mktero-field-control">
+                            <html:input id="mktero-ai-api-base"
+                                        type="url"
+                                        preference="extensions.mktero.aiApiBase"
+                                        aria-describedby="mktero-ai-api-base-help"
+                                        maxlength="2048"
+                                        autocomplete="off"
+                                        spellcheck="false" />
+                        </html:div>
+                    </html:div>
+
+                    <html:div id="mktero-ai-protocol-row"
+                              class="mktero-setting-row mktero-field-row"
+                              hidden="hidden">
+                        <html:div class="mktero-setting-copy">
+                            <html:label for="mktero-ai-protocol">
+                                <html:strong data-i18n="preferences.ai.protocolLabel"></html:strong>
+                            </html:label>
+                            <html:small data-i18n="preferences.ai.protocolHelp"></html:small>
+                        </html:div>
+                        <html:div class="mktero-field-control mktero-field-control-compact">
+                            <html:select id="mktero-ai-protocol"
+                                         preference="extensions.mktero.aiProtocol">
+                                <html:option value="openai-responses" data-i18n="preferences.ai.protocol.openAIResponses"></html:option>
+                                <html:option value="openai-chat-completions" data-i18n="preferences.ai.protocol.openAIChat"></html:option>
+                                <html:option value="open-responses" data-i18n="preferences.ai.protocol.openResponses"></html:option>
+                                <html:option value="anthropic-messages" data-i18n="preferences.ai.protocol.anthropic"></html:option>
+                                <html:option value="google-generative-ai" data-i18n="preferences.ai.protocol.google"></html:option>
+                            </html:select>
+                        </html:div>
+                    </html:div>
+
+                    <html:div class="mktero-setting-row mktero-field-row">
+                        <html:div class="mktero-setting-copy">
+                            <html:label for="mktero-ai-reasoning">
+                                <html:strong data-i18n="preferences.ai.reasoningLabel"></html:strong>
+                            </html:label>
+                            <html:small id="mktero-ai-reasoning-help"
+                                        data-i18n="preferences.ai.reasoningHelp"></html:small>
+                        </html:div>
+                        <html:div class="mktero-field-control mktero-field-control-compact">
+                            <html:select id="mktero-ai-reasoning"
+                                         preference="extensions.mktero.aiReasoning"
+                                         aria-describedby="mktero-ai-reasoning-help">
+                                <html:option value="none" data-i18n="preferences.ai.reasoning.none"></html:option>
+                                <html:option value="low" data-i18n="preferences.ai.reasoning.low"></html:option>
+                                <html:option value="medium" data-i18n="preferences.ai.reasoning.medium"></html:option>
+                                <html:option value="high" data-i18n="preferences.ai.reasoning.high"></html:option>
+                                <html:option value="xhigh" data-i18n="preferences.ai.reasoning.xhigh"></html:option>
+                            </html:select>
+                        </html:div>
+                    </html:div>
+
+                    <html:div class="mktero-setting-row mktero-field-row">
+                        <html:div class="mktero-setting-copy">
+                            <html:label for="mktero-ai-request-timeout">
+                                <html:strong data-i18n="preferences.ai.requestTimeoutLabel"></html:strong>
+                            </html:label>
+                            <html:small id="mktero-ai-request-timeout-help"
+                                        data-i18n="preferences.ai.requestTimeoutHelp"></html:small>
+                        </html:div>
+                        <html:div class="mktero-field-control mktero-field-control-compact mktero-field-control-numeric">
+                            <html:input id="mktero-ai-request-timeout"
+                                        type="number"
+                                        min="1"
+                                        max="3600"
+                                        step="1"
+                                        aria-describedby="mktero-ai-request-timeout-help" />
+                        </html:div>
+                    </html:div>
+                </html:div>
+            </html:div>
+
+            <html:div class="mktero-card-note mktero-alert mktero-alert-muted"
+                      role="note"
+                      data-i18n="preferences.ai.note"></html:div>
+        </html:div>
+    </html:div>
+
+    <html:div id="mktero-citations-section"
+              class="mktero-preferences-section"
+              role="tabpanel"
+              aria-labelledby="mktero-tab-citations"
+              hidden="hidden">
+        <html:div class="mktero-settings-card">
+            <html:div class="mktero-setting-row mktero-field-row">
+                <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-scopus-api-key">
+                        <html:strong data-i18n="preferences.citations.scopusApiKeyLabel"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-scopus-api-key-help"
+                                data-i18n="preferences.citations.scopusApiKeyHelp"></html:small>
+                    <html:small id="mktero-scopus-detected"
+                                class="mktero-citation-detected"
+                                hidden="hidden"></html:small>
+                </html:div>
+                <html:div class="mktero-field-control mktero-citation-control">
+                    <html:div class="mktero-input-action">
+                        <html:input id="mktero-scopus-api-key"
+                                    type="password"
+                                    preference="extensions.dinhtree.scopusApiKey"
+                                    aria-describedby="mktero-scopus-api-key-help"
+                                    maxlength="512"
+                                    autocomplete="off"
+                                    spellcheck="false" />
+                        <html:button id="mktero-scopus-test"
+                                     class="mktero-button mktero-button-outline mktero-citation-test-btn"
+                                     type="button"
+                                     data-i18n="preferences.citations.test"></html:button>
+                    </html:div>
+                    <html:div class="mktero-field-meta">
+                        <html:small id="mktero-scopus-status"
+                                    class="mktero-citation-status"
+                                    role="status"
+                                    aria-live="polite"></html:small>
+                        <label is="zotero-text-link"
+                               href="https://dev.elsevier.com/apikey/manage"
+                               data-i18n="preferences.citations.getKey"></label>
+                    </html:div>
+                </html:div>
+            </html:div>
+
+            <html:div class="mktero-setting-row mktero-field-row">
+                <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-scopus-inst-token">
+                        <html:strong data-i18n="preferences.citations.scopusInstTokenLabel"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-scopus-inst-token-help"
+                                data-i18n="preferences.citations.scopusInstTokenHelp"></html:small>
+                </html:div>
+                <html:div class="mktero-field-control mktero-citation-control">
+                    <html:input id="mktero-scopus-inst-token"
+                                type="password"
+                                preference="extensions.dinhtree.scopusInstToken"
+                                aria-describedby="mktero-scopus-inst-token-help"
+                                maxlength="512"
+                                autocomplete="off"
+                                spellcheck="false" />
+                </html:div>
+            </html:div>
+
+            <html:div class="mktero-setting-row mktero-field-row">
+                <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-openalex-api-key">
+                        <html:strong data-i18n="preferences.citations.openalexApiKeyLabel"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-openalex-api-key-help"
+                                data-i18n="preferences.citations.openalexApiKeyHelp"></html:small>
+                </html:div>
+                <html:div class="mktero-field-control mktero-citation-control">
+                    <html:div class="mktero-input-action">
+                        <html:input id="mktero-openalex-api-key"
+                                    type="password"
+                                    preference="extensions.dinhtree.openalexApiKey"
+                                    aria-describedby="mktero-openalex-api-key-help"
+                                    maxlength="512"
+                                    autocomplete="off"
+                                    spellcheck="false" />
+                        <html:button id="mktero-openalex-test"
+                                     class="mktero-button mktero-button-outline mktero-citation-test-btn"
+                                     type="button"
+                                     data-i18n="preferences.citations.test"></html:button>
+                    </html:div>
+                    <html:div class="mktero-field-meta">
+                        <html:small id="mktero-openalex-status"
+                                    class="mktero-citation-status"
+                                    role="status"
+                                    aria-live="polite"></html:small>
+                        <label is="zotero-text-link"
+                               href="https://openalex.org/settings/api"
+                               data-i18n="preferences.citations.getKey"></label>
+                    </html:div>
+                </html:div>
+            </html:div>
+
+            <html:div class="mktero-setting-row mktero-field-row">
+                <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-openalex-email">
+                        <html:strong data-i18n="preferences.citations.openalexEmailLabel"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-openalex-email-help"
+                                data-i18n="preferences.citations.openalexEmailHelp"></html:small>
+                </html:div>
+                <html:div class="mktero-field-control mktero-citation-control">
+                    <html:input id="mktero-openalex-email"
+                                type="email"
+                                preference="extensions.dinhtree.openalexEmail"
+                                aria-describedby="mktero-openalex-email-help"
+                                maxlength="256"
+                                autocomplete="off"
+                                spellcheck="false" />
+                </html:div>
+            </html:div>
+
+            <html:div class="mktero-setting-row mktero-field-row">
+                <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-s2-api-key">
+                        <html:strong data-i18n="preferences.citations.s2ApiKeyLabel"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-s2-api-key-help"
+                                data-i18n="preferences.citations.s2ApiKeyHelp"></html:small>
+                </html:div>
+                <html:div class="mktero-field-control mktero-citation-control">
+                    <html:div class="mktero-input-action">
+                        <html:input id="mktero-s2-api-key"
+                                    type="password"
+                                    preference="extensions.dinhtree.s2ApiKey"
+                                    aria-describedby="mktero-s2-api-key-help"
+                                    maxlength="512"
+                                    autocomplete="off"
+                                    spellcheck="false" />
+                        <html:button id="mktero-s2-test"
+                                     class="mktero-button mktero-button-outline mktero-citation-test-btn"
+                                     type="button"
+                                     data-i18n="preferences.citations.test"></html:button>
+                    </html:div>
+                    <html:div class="mktero-field-meta">
+                        <html:small id="mktero-s2-status"
+                                    class="mktero-citation-status"
+                                    role="status"
+                                    aria-live="polite"></html:small>
+                        <label is="zotero-text-link"
+                               href="https://www.semanticscholar.org/product/api#api-key-form"
+                               data-i18n="preferences.citations.getKey"></label>
+                    </html:div>
+                </html:div>
+            </html:div>
+
+            <html:div class="mktero-card-note mktero-alert mktero-alert-muted"
+                      role="note"
+                      data-i18n="preferences.citations.note"></html:div>
+        </html:div>
+
+        <html:div class="mktero-settings-card mktero-settings-card-spaced">
+            <html:label class="mktero-setting-row mktero-switch-row"
+                        for="mktero-auto-find-fulltext">
+                <html:span class="mktero-setting-copy">
+                    <html:strong data-i18n="preferences.citations.autoFindFullTextLabel"></html:strong>
+                    <html:small data-i18n="preferences.citations.autoFindFullTextHelp"></html:small>
+                </html:span>
+                <html:span class="mktero-switch-control">
+                    <html:input id="mktero-auto-find-fulltext"
+                                class="mktero-switch-input"
+                                type="checkbox"
+                                role="switch"
+                                preference="extensions.dinhtree.autoFindFullText" />
+                    <html:span class="mktero-switch" aria-hidden="true"></html:span>
+                </html:span>
+            </html:label>
+
+            <html:div class="mktero-setting-row mktero-field-row">
+                <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-custom-actions-tags-rule">
+                        <html:strong data-i18n="preferences.citations.customActionsRuleLabel"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-custom-actions-tags-help"
+                                data-i18n="preferences.citations.customActionsRuleHelp"></html:small>
+                </html:div>
+                <html:div class="mktero-field-control mktero-citation-control">
+                    <html:select id="mktero-custom-actions-tags-rule"
+                                 preference="extensions.dinhtree.customActionsTagsRule"
+                                 aria-describedby="mktero-custom-actions-tags-help">
+                        <html:option value="" data-i18n="preferences.citations.customActionsRuleNone"></html:option>
+                    </html:select>
+                </html:div>
+            </html:div>
+        </html:div>
+
+        <html:div class="mktero-settings-card mktero-settings-card-spaced">
+            <html:label class="mktero-setting-row mktero-switch-row"
+                        for="mktero-local-ocr-enabled">
+                <html:span class="mktero-setting-copy">
+                    <html:strong data-i18n="preferences.citations.ocrEnabledLabel"></html:strong>
+                    <html:small data-i18n="preferences.citations.ocrEnabledHelp"></html:small>
+                </html:span>
+                <html:span class="mktero-switch-control">
+                    <html:input id="mktero-local-ocr-enabled"
+                                class="mktero-switch-input"
+                                type="checkbox"
+                                role="switch"
+                                preference="extensions.mktero.localOcr.enabled" />
+                    <html:span class="mktero-switch" aria-hidden="true"></html:span>
+                </html:span>
+            </html:label>
+
+            <html:div class="mktero-setting-row mktero-field-row">
+                <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-local-ocr-url">
+                        <html:strong data-i18n="preferences.citations.ocrUrlLabel"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-local-ocr-url-help"
+                                data-i18n="preferences.citations.ocrUrlHelp"></html:small>
+                </html:div>
+                <html:div class="mktero-field-control mktero-citation-control">
+                    <html:div class="mktero-input-action">
+                        <html:input id="mktero-local-ocr-url"
+                                    type="url"
+                                    preference="extensions.mktero.localOcr.url"
+                                    aria-describedby="mktero-local-ocr-url-help"
+                                    maxlength="512"
+                                    autocomplete="off"
+                                    spellcheck="false" />
+                        <html:button id="mktero-local-ocr-test"
+                                     class="mktero-button mktero-button-outline mktero-citation-test-btn"
+                                     type="button"
+                                     data-i18n="preferences.citations.test"></html:button>
+                    </html:div>
+                    <html:small id="mktero-local-ocr-status"
+                                class="mktero-citation-status"
+                                role="status"
+                                aria-live="polite"></html:small>
+                </html:div>
+            </html:div>
+        </html:div>
+    </html:div>
+</vbox>

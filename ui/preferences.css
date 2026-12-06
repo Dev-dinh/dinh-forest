@@ -1,0 +1,948 @@
+/* Native shadcn-inspired primitives for the Zotero preference pane. */
+#mktero-preferences-pane {
+    --mktero-background: Canvas;
+    --mktero-foreground: CanvasText;
+    --mktero-card: Canvas;
+    --mktero-muted: color-mix(in srgb, CanvasText 5%, Canvas);
+    --mktero-muted-foreground: color-mix(in srgb, CanvasText 62%, Canvas);
+    --mktero-border: color-mix(in srgb, CanvasText 16%, Canvas);
+    --mktero-input: color-mix(in srgb, CanvasText 8%, Canvas);
+    --mktero-ring: AccentColor;
+    --mktero-primary: AccentColor;
+    --mktero-primary-foreground: AccentColorText;
+    --mktero-radius: 8px;
+    --mktero-card-radius: 10px;
+    --mktero-control-height: 36px;
+    --mktero-control-width: 220px;
+    box-sizing: border-box;
+    display: block;
+    width: min(100%, 780px);
+    max-width: 780px;
+    padding: 8px 20px 36px;
+    color: var(--mktero-foreground);
+    color-scheme: light dark;
+}
+
+.mktero-pref-tablist {
+    box-sizing: border-box;
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    max-width: 100%;
+    margin: 0 0 16px;
+    padding: 3px;
+    border: 1px solid var(--mktero-border);
+    border-radius: 10px;
+    background: var(--mktero-muted);
+}
+
+.mktero-pref-tab,
+.mktero-pref-tab:link,
+.mktero-pref-tab:visited,
+.mktero-pref-tab:hover,
+.mktero-pref-tab:active {
+    -moz-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 32px;
+    margin: 0;
+    padding: 5px 12px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--mktero-foreground);
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    line-height: 1.3;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.mktero-pref-tab:hover {
+    background: color-mix(in srgb, CanvasText 8%, transparent);
+}
+
+.mktero-pref-tab[aria-selected='true'] {
+    background: var(--mktero-card);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.mktero-pref-tab-icon,
+.mktero-pref-tab-icon svg {
+    display: inline-flex;
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
+}
+
+.mktero-pref-tab:focus-visible,
+.mktero-button:focus-visible,
+.mktero-disclosure:focus-visible,
+.mktero-cache-cleanup-details > summary:focus-visible,
+.mktero-auth-tab:focus-visible,
+.mktero-account-icon-button:focus-visible,
+.mktero-link-button:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--mktero-ring) 60%, transparent);
+    outline-offset: 2px;
+}
+
+.mktero-preferences-section {
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.mktero-preferences-section[hidden],
+#mktero-conversion-section[hidden],
+#mktero-ai-section[hidden],
+#mktero-citations-section[hidden],
+#mktero-ai-advanced[hidden],
+#mktero-account-panel[hidden],
+#mktero-account-api-base-row[hidden],
+#mktero-account-tabs[hidden],
+#mktero-account-register-nickname-row[hidden],
+#mktero-account-signed-in[hidden],
+#mktero-account-nickname-dialog[hidden],
+#mktero-account-password-confirm-row[hidden],
+#mktero-account-code-row[hidden],
+#mktero-pdf-account-status[hidden],
+#mktero-ai-account-status[hidden],
+#mktero-ai-api-base-row[hidden],
+#mktero-ai-protocol-row[hidden],
+#mktero-ai-moonshot-endpoint-row[hidden],
+#mktero-ai-minimax-endpoint-row[hidden],
+#mktero-ai-alibaba-endpoint-row[hidden],
+#mktero-mineru-endpoint-row[hidden],
+#mktero-mineru-local-base-row[hidden],
+#mktero-api-key-row[hidden],
+#mktero-account-form[hidden],
+#mktero-account-login[hidden],
+#mktero-account-register[hidden],
+#mktero-account-forgot[hidden] {
+    display: none;
+}
+
+.mktero-settings-card {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid var(--mktero-border);
+    border-radius: var(--mktero-card-radius);
+    background: var(--mktero-card);
+    color: var(--mktero-foreground);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+}
+
+.mktero-setting-row {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--mktero-control-width);
+    align-items: center;
+    gap: 32px;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    justify-self: stretch;
+    min-height: 64px;
+    padding: 14px 24px;
+}
+
+.mktero-settings-card > .mktero-setting-row + .mktero-setting-row,
+#mktero-ai-settings > .mktero-setting-row + .mktero-setting-row,
+#mktero-ai-advanced > .mktero-setting-row + .mktero-setting-row,
+.mktero-ai-advanced + .mktero-card-note,
+.mktero-card-note {
+    border-top: 1px solid var(--mktero-border);
+}
+
+.mktero-setting-copy {
+    box-sizing: border-box;
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+
+.mktero-cache-cleanup-details > summary {
+    color: var(--mktero-muted-foreground);
+    cursor: pointer;
+}
+
+.mktero-cache-cleanup-details > small {
+    display: block;
+    margin-top: 4px;
+}
+
+.mktero-setting-copy label,
+.mktero-setting-copy strong,
+.mktero-form-field label {
+    color: var(--mktero-foreground);
+    font-size: 0.9rem;
+    font-weight: 650;
+    line-height: 1.35;
+}
+
+.mktero-setting-copy small,
+.mktero-field-meta,
+.mktero-form-field small,
+.mktero-auth-status,
+.mktero-card-note {
+    color: var(--mktero-muted-foreground);
+    font-size: 0.82rem;
+    line-height: 1.4;
+}
+
+.mktero-field-control,
+.mktero-reader-font-control {
+    box-sizing: border-box;
+    display: grid;
+    gap: 6px;
+    width: var(--mktero-control-width);
+    max-width: 100%;
+    min-width: 0;
+    margin-inline-start: auto;
+}
+
+.mktero-field-control-compact,
+.mktero-field-control-numeric {
+    width: var(--mktero-control-width);
+}
+
+.mktero-field-control input,
+.mktero-field-control select,
+.mktero-reader-font-control select,
+.mktero-form-field input,
+.mktero-account-dialog-card input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: var(--mktero-control-height);
+    padding: 7px 11px;
+    border: 1px solid var(--mktero-border);
+    border-radius: var(--mktero-radius);
+    background: var(--mktero-input);
+    color: var(--mktero-foreground);
+    color-scheme: light dark;
+    font: inherit;
+    line-height: 1.35;
+    opacity: 1;
+}
+
+.mktero-field-control select,
+.mktero-reader-font-control select {
+    max-width: 100%;
+    padding-inline-end: 32px;
+}
+
+.mktero-field-control input:hover,
+.mktero-field-control select:hover,
+.mktero-reader-font-control select:hover,
+.mktero-form-field input:hover,
+.mktero-account-dialog-card input:hover {
+    border-color: color-mix(in srgb, CanvasText 35%, Canvas);
+}
+
+.mktero-field-control input:focus,
+.mktero-field-control select:focus,
+.mktero-reader-font-control select:focus,
+.mktero-form-field input:focus,
+.mktero-account-dialog-card input:focus {
+    border-color: var(--mktero-ring);
+    outline: 2px solid color-mix(in srgb, var(--mktero-ring) 28%, transparent);
+    outline-offset: 0;
+}
+
+.mktero-field-control input[type='number'] {
+    -moz-appearance: textfield;
+    text-align: end;
+}
+
+.mktero-field-control input[type='number']::-webkit-inner-spin-button,
+.mktero-field-control input[type='number']::-webkit-outer-spin-button {
+    margin: 0;
+    appearance: none;
+}
+
+.mktero-reader-font-control {
+    display: flex;
+    align-items: center;
+}
+
+.mktero-reader-slider-control {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 240px;
+}
+
+.mktero-reader-font-control input[type='range'] {
+    flex: 1 1 auto;
+    min-width: 0;
+    accent-color: var(--mktero-primary);
+}
+
+.mktero-reader-font-control output {
+    min-width: 42px;
+    color: var(--mktero-muted-foreground);
+    font-size: 0.82rem;
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+}
+
+.mktero-switch-row {
+    width: 100%;
+    max-width: none;
+    cursor: pointer;
+}
+
+.mktero-switch-control {
+    position: relative;
+    box-sizing: border-box;
+    width: 36px;
+    height: 20px;
+    justify-self: end;
+    margin-inline-start: 0;
+}
+
+.mktero-switch-input {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.mktero-switch {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 999px;
+    background: color-mix(in srgb, CanvasText 24%, Canvas);
+    pointer-events: none;
+    transition: background-color 120ms ease;
+}
+
+.mktero-switch::before {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 25%);
+    content: '';
+    transition: transform 120ms ease;
+}
+
+.mktero-switch-input:checked + .mktero-switch {
+    background: var(--mktero-primary);
+}
+
+.mktero-switch-input:checked + .mktero-switch::before {
+    transform: translateX(16px);
+}
+
+.mktero-switch-input:focus-visible + .mktero-switch {
+    outline: 2px solid var(--mktero-ring);
+    outline-offset: 2px;
+}
+
+.mktero-button {
+    -moz-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--mktero-control-height);
+    margin: 0;
+    padding: 7px 14px;
+    border: 1px solid var(--mktero-border);
+    border-radius: var(--mktero-radius);
+    background: var(--mktero-input);
+    color: var(--mktero-foreground);
+    color-scheme: light dark;
+    font: inherit;
+    font-size: 0.86rem;
+    font-weight: 600;
+    line-height: 1.35;
+    cursor: pointer;
+}
+
+.mktero-button:hover {
+    border-color: color-mix(in srgb, CanvasText 38%, Canvas);
+    background: color-mix(in srgb, CanvasText 12%, Canvas);
+}
+
+.mktero-button-primary {
+    border-color: transparent;
+    background: var(--mktero-primary);
+    color: var(--mktero-primary-foreground);
+}
+
+.mktero-button-primary:hover {
+    border-color: transparent;
+    filter: brightness(0.94);
+}
+
+.mktero-button-outline {
+    background: transparent;
+}
+
+.mktero-button-ghost {
+    border-color: transparent;
+    background: transparent;
+}
+
+.mktero-button-ghost:hover {
+    border-color: transparent;
+}
+
+.mktero-button-destructive {
+    color: #b42318;
+}
+
+.mktero-button-destructive:hover {
+    background: color-mix(in srgb, #b42318 10%, transparent);
+    color: #8f1c13;
+}
+
+.mktero-button-link,
+.mktero-link-button {
+    min-height: 0;
+    padding: 3px 4px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--mktero-primary);
+}
+
+.mktero-button-link:hover,
+.mktero-link-button:hover {
+    border-color: transparent;
+    background: color-mix(in srgb, var(--mktero-primary) 10%, transparent);
+    text-decoration: underline;
+}
+
+.mktero-button:disabled {
+    cursor: progress;
+    opacity: 0.65;
+}
+
+.mktero-card-note {
+    display: block;
+    box-sizing: border-box;
+    padding: 12px 24px;
+}
+
+.mktero-settings-card-spaced {
+    margin-top: 14px;
+}
+
+.mktero-field-control.mktero-citation-control {
+    width: 280px;
+}
+
+.mktero-citation-test-btn {
+    padding: 6px 11px;
+    font-size: 0.8rem;
+}
+
+.mktero-citation-detected {
+    color: #0f766e;
+    font-weight: 600;
+}
+
+.mktero-citation-status {
+    min-height: 1.1em;
+    color: var(--mktero-muted-foreground);
+    font-size: 0.78rem;
+}
+
+.mktero-citation-status[data-tone='ok'] {
+    color: #0f766e;
+    font-weight: 600;
+}
+
+.mktero-citation-status[data-tone='warn'] {
+    color: #b45309;
+    font-weight: 600;
+}
+
+.mktero-citation-status[data-tone='error'] {
+    color: #b42318;
+    font-weight: 600;
+}
+
+.mktero-alert-muted {
+    background: color-mix(in srgb, CanvasText 3%, transparent);
+}
+
+.mktero-field-meta {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.mktero-field-meta label[is='zotero-text-link'] {
+    flex: 0 0 auto;
+    margin: 0;
+    font-size: inherit;
+}
+
+/* Account content uses the parent card's surface instead of another card. */
+.mktero-account-inline {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 20px 24px 24px;
+    border-top: 1px solid var(--mktero-border);
+}
+
+.mktero-auth-card {
+    display: grid;
+    gap: 20px;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--mktero-foreground);
+}
+
+.mktero-auth-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+    width: 100%;
+    max-width: none;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--mktero-muted);
+}
+
+.mktero-auth-tab {
+    -moz-appearance: none;
+    appearance: none;
+    min-height: 34px;
+    margin: 0;
+    padding: 5px 12px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--mktero-muted-foreground);
+    font: inherit;
+    font-size: 0.88rem;
+    font-weight: 650;
+    cursor: pointer;
+}
+
+.mktero-auth-tab:hover,
+.mktero-auth-tab[aria-selected='true'] {
+    color: var(--mktero-foreground);
+}
+
+.mktero-auth-tab[aria-selected='true'] {
+    background: var(--mktero-card);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.mktero-auth-form {
+    display: grid;
+    gap: 14px;
+    width: 100%;
+    max-width: none;
+}
+
+.mktero-form-field {
+    display: grid;
+    gap: 6px;
+}
+
+.mktero-form-field input {
+    background: var(--mktero-input);
+}
+
+.mktero-input-action {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.mktero-input-action input {
+    flex: 1 1 auto;
+}
+
+.mktero-input-action .mktero-button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+.mktero-auth-submit {
+    width: 100%;
+    margin-top: 2px;
+}
+
+.mktero-auth-inline-link {
+    justify-self: end;
+    color: var(--mktero-primary);
+    font-size: 0.82rem;
+}
+
+.mktero-auth-status {
+    min-height: 1.3em;
+    margin: 0;
+    text-align: center;
+}
+
+.mktero-account-signed-in {
+    display: grid;
+    gap: 18px;
+}
+
+.mktero-account-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 16px;
+}
+
+.mktero-account-identity {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+}
+
+.mktero-account-avatar {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: var(--mktero-primary);
+    color: var(--mktero-primary-foreground);
+    font-size: 1.15rem;
+    font-weight: 700;
+}
+
+.mktero-account-identity-copy {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+
+.mktero-account-name-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.mktero-account-identity-copy strong {
+    overflow-wrap: anywhere;
+    font-size: 1rem;
+    font-weight: 650;
+    line-height: 1.3;
+}
+
+.mktero-account-identity-copy p {
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--mktero-muted-foreground);
+    font-size: 0.82rem;
+}
+
+.mktero-account-member-since {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+}
+
+.mktero-account-member-since strong {
+    color: var(--mktero-foreground);
+    font-size: 0.82rem;
+    font-weight: 650;
+}
+
+.mktero-account-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.mktero-account-icon-button {
+    -moz-appearance: none;
+    appearance: none;
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 32px;
+    height: 32px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--mktero-radius);
+    background: transparent;
+    color: var(--mktero-muted-foreground);
+    cursor: pointer;
+}
+
+.mktero-account-icon-button:hover {
+    border-color: var(--mktero-border);
+    background: var(--mktero-muted);
+    color: var(--mktero-foreground);
+}
+
+.mktero-account-name-row .mktero-account-icon-button {
+    width: 24px;
+    height: 24px;
+}
+
+.mktero-account-icon-svg,
+.mktero-ai-test-svg {
+    pointer-events: none;
+}
+
+.mktero-account-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.mktero-stat-card {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    padding: 11px 12px;
+    border: 1px solid var(--mktero-border);
+    border-radius: var(--mktero-radius);
+    background: var(--mktero-muted);
+}
+
+.mktero-stat-value {
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+}
+
+.mktero-stat-label {
+    overflow-wrap: anywhere;
+    color: var(--mktero-muted-foreground);
+    font-size: 0.76rem;
+}
+
+.mktero-account-quota {
+    margin: 0;
+    color: var(--mktero-muted-foreground);
+    font-size: 0.82rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.mktero-account-more-row {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.mktero-account-more {
+    font-size: 0.82rem;
+}
+
+.mktero-account-dialog-backdrop {
+    position: fixed;
+    z-index: 20;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgb(17 17 17 / 46%);
+}
+
+.mktero-account-dialog-card {
+    box-sizing: border-box;
+    display: grid;
+    gap: 14px;
+    width: 100%;
+    max-width: 420px;
+    padding: 20px;
+    border: 1px solid var(--mktero-border);
+    border-radius: 12px;
+    background: var(--mktero-card);
+    color: var(--mktero-foreground);
+    box-shadow: 0 14px 40px rgb(15 23 42 / 22%);
+}
+
+.mktero-account-dialog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.mktero-account-dialog-head h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 650;
+}
+
+.mktero-account-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.mktero-disclosure {
+    -moz-appearance: none;
+    appearance: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 48px;
+    margin: 0;
+    padding: 12px 24px;
+    border: 0;
+    border-top: 1px solid var(--mktero-border);
+    background: transparent;
+    color: var(--mktero-foreground);
+    font: inherit;
+    font-size: 0.88rem;
+    font-weight: 650;
+    text-align: start;
+    cursor: pointer;
+}
+
+.mktero-disclosure:hover {
+    background: var(--mktero-muted);
+}
+
+.mktero-disclosure-icon {
+    width: 8px;
+    height: 8px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(45deg) translateY(-2px);
+    transition: transform 120ms ease;
+}
+
+.mktero-disclosure[aria-expanded='true'] .mktero-disclosure-icon {
+    transform: rotate(225deg) translate(-2px, -2px);
+}
+
+.mktero-ai-advanced {
+    border-top: 0;
+}
+
+.mktero-ai-test-icon {
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+}
+
+.mktero-field-control.mktero-provider-control {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.mktero-field-control.mktero-provider-control select {
+    flex: 1 1 auto;
+    width: auto;
+}
+
+.mktero-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+@media (max-width: 700px) {
+    #mktero-preferences-pane {
+        width: 100%;
+        max-width: none;
+        padding-inline: 16px;
+    }
+
+    .mktero-setting-row {
+        grid-template-columns: 1fr;
+        gap: 10px;
+        padding: 14px 16px;
+    }
+
+    .mktero-field-control,
+    .mktero-field-control-compact,
+    .mktero-field-control-numeric,
+    .mktero-reader-font-control,
+    .mktero-reader-slider-control {
+        width: 100%;
+        max-width: none;
+        margin-inline-start: 0;
+    }
+
+    .mktero-switch-control {
+        margin-inline-start: 0;
+    }
+
+    .mktero-account-inline {
+        padding: 18px 16px 20px;
+    }
+
+    .mktero-disclosure {
+        padding-inline: 16px;
+    }
+}
+
+@media (max-width: 480px) {
+    .mktero-pref-tablist {
+        display: flex;
+        width: 100%;
+    }
+
+    .mktero-pref-tab {
+        flex: 1 1 0;
+        justify-content: center;
+        padding-inline: 8px;
+    }
+
+    .mktero-account-top {
+        grid-template-columns: 1fr;
+    }
+
+    .mktero-account-actions {
+        justify-content: flex-end;
+    }
+
+    .mktero-account-stats {
+        grid-template-columns: 1fr;
+    }
+
+    .mktero-card-note {
+        padding: 10px 16px;
+    }
+}

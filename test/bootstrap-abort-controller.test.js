@@ -1,0 +1,1583 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+    access,
+    mkdir,
+    mkdtemp,
+    readFile,
+    readdir,
+    rename,
+    rm,
+    stat,
+    writeFile,
+} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import { build } from 'esbuild';
+import { JSDOM } from 'jsdom';
+import { EditorView } from '@codemirror/view';
+import { pdfjsBuiltinPolyfillPlugin } from '../scripts/pdfjs-builtin-polyfill.mjs';
+import {
+    createMinerUCacheKey,
+    createZoteroMarkdownCache,
+    sha256Hex,
+} from '../src/cache/markdown-cache.js';
+import {
+    MarkdownTranslationService,
+    TRANSLATION_PROMPT_VERSION,
+} from '../src/ai/markdown-translation-service.js';
+
+test('owns citation graph requests across refresh, window unload, and shutdown', {
+    timeout: 15_000,
+}, async t => {
+    const previousGlobals = captureGlobals([
+        'Zotero',
+        'IOUtils',
+        'PathUtils',
+        'fetch',
+        'startup',
+        'shutdown',
+        'onMainWindowUnload',
+        'Services',
+        '__MKTERO_MARKDOWN_STYLES__',
+        '__MKTERO_CITATION_GRAPH_STYLES__',
+    ]);
+    const profilePath = await mkdtemp(path.join(
+        os.tmpdir(),
+        'mktero-citation-bootstrap-'
+    ));
+    const pdfPath = path.join(profilePath, 'paper.pdf');
+    const pdfData = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55]);
+    await writeFile(pdfPath, pdfData);
+    const ioUtils = createNodeIOUtils();
+    const pathUtils = {
+        join: path.join,
+        parent: path.dirname,
+        filename: path.basename,
+        tempDir: path.join(profilePath, 'tmp'),
+    };
+    const errors = [];
+    const requests = [];
+    const referenceSignals = [];
+    const referenceNotifier = createZoteroNotifier();
+    let toolbarHandler;
+    const mainWindow = createMainWindow(AbortController, []);
+    mainWindow.document.defaultView.HTMLCanvasElement.prototype.getContext
+        = () => createCanvasContext();
+    const parent = {
+        id: 7,
+        key: 'LOCAL-ITEM-KEY',
+        libraryID: 1,
+        deleted: false,
+        isRegularItem: () => true,
+        getField(name) {
+            if (name === 'DOI') return '10.1000/library-paper';
+            if (name === 'title') return 'Library paper';
+            if (name === 'date') return '2026';
+            return '';
+        },
+        getDisplayTitle: () => 'Library paper',
+        getAttachments: () => [42],
+    };
+    const attachment = {
+        id: 42,
+        key: 'PDFKEY42',
+        libraryID: 1,
+        parentItem: parent,
+        attachmentFilename: 'paper.pdf',
+        isPDFAttachment: () => true,
+        getDisplayTitle: () => 'Library paper',
+        getFilePathAsync: async () => pdfPath,
+        getAnnotations: () => [],
+    };
+    const items = new Map([[7, parent], [42, attachment]]);
+    const preferences = new Map([
+        ['extensions.mktero.semanticScholarApiKey', 'semantic-secret'],
+        ['extensions.mktero.openAlexApiKey', 'openalex-secret'],
+        ['extensions.mktero.openCitationsAccessToken', 'open-citations-secret'],
+        ['extensions.dinhtree.cacheEnabled', true],
+    ]);
+    const zotero = {
+        version: '9.0.6',
+        locale: 'en-US',
+        uiReadyPromise: Promise.resolve(),
+        Profile: { dir: profilePath },
+        Session: { state: { windows: [] } },
+        Prefs: { get: key => preferences.get(key) ?? '' },
+        Search: class Search {
+            addCondition() {}
+            async search() { return [7]; }
+        },
+        Items: {
+            getAsync: async value => Array.isArray(value)
+                ? value.map(id => items.get(id)).filter(Boolean)
+                : items.get(value) || null,
+            loadDataTypes: async () => {},
+        },
+        Libraries: {
+            get: () => ({ name: 'My Library' }),
+            userLibraryID: 1,
+            getAll: () => [{
+                libraryID: 1,
+                name: 'My Library',
+                libraryType: 'user',
+                editable: true,
+                filesEditable: true,
+            }],
+        },
+        Notifier: referenceNotifier,
+        PreferencePanes: {
+            register: async options => options.id,
+            unregister() {},
+        },
+        Reader: {
+            registerEventListener(_type, handler) {
+                toolbarHandler = handler;
+            },
+            open: async () => {},
+        },
+        getMainWindow: () => mainWindow,
+        debug() {},
+        logError(error) { errors.push(error); },
+    };
+    globalThis.Zotero = zotero;
+    globalThis.IOUtils = ioUtils;
+    globalThis.PathUtils = pathUtils;
+    globalThis.Services = { obs: createObserverService() };
+    globalThis.__MKTERO_MARKDOWN_STYLES__ = readFileSync(
+        new URL('../ui/markdown.css', import.meta.url),
+        'utf8'
+    );
+    globalThis.__MKTERO_CITATION_GRAPH_STYLES__ = readFileSync(
+        new URL('../ui/citation-graph.css', import.meta.url),
+        'utf8'
+    );
+    globalThis.fetch = async (url, options = {}) => {
+        requests.push({ url: String(url), options });
+        if (isCitationProviderURL(url)) {
+            referenceSignals.push(options.signal);
+            return new Promise((_, reject) => {
+                const abort = () => reject(
+                    options.signal.reason
+                    || new DOMException('Aborted', 'AbortError')
+                );
+                if (options.signal.aborted) abort();
+                else options.signal.addEventListener('abort', abort, { once: true });
+            });
+        }
+        throw new Error('Unexpected citation transport');
+    };
+
+    t.after(async () => {
+        globalThis.shutdown?.();
+        mainWindow.document.defaultView.close();
+        restoreGlobals(previousGlobals);
+        await rm(profilePath, { recursive: true, force: true });
+    });
+
+    const cacheKey = await createMinerUCacheKey(pdfData);
+    await createZoteroMarkdownCache({
+        zotero,
+        ioUtils,
+        pathUtils,
+    }).put(cacheKey, {
+        markdown: '# Library paper\n\nCached markdown.',
+        assets: [],
+        sourceMap: [],
+        extractedPages: 1,
+        totalPages: 1,
+    });
+    await import('../src/bootstrap.js?citation-graph-lifecycle-regression');
+    await globalThis.startup({
+        id: 'mktero@tenglvjun.github.io',
+        rootURI: 'resource://mktero/',
+    });
+    assert.equal(referenceNotifier.count(), 1);
+    referenceNotifier.notify(null, 'item');
+    assert.equal(referenceNotifier.notifications, 1);
+    const toolbarButtons = [];
+    toolbarHandler({
+        reader: { type: 'pdf', itemID: 42 },
+        doc: createToolbarDocument(),
+        append: button => toolbarButtons.push(button),
+    });
+
+    assert.equal(toolbarButtons.length, 1);
+    toolbarButtons[0].click();
+    const markdownRoot = await waitFor(() => mainWindow.tabRoot('tab-1'));
+    const markdownShadow = markdownRoot.shadowRoot;
+    const graphButton = await waitFor(() => {
+        const button = markdownShadow.querySelector('#mktero-citation-graph');
+        return button && !button.hidden && !button.disabled ? button : null;
+    });
+    graphButton.click();
+    const expectedProviders = ['semantic-scholar', 'open-citations', 'openalex', 'crossref'];
+    const countByProvider = id => requests.filter(
+        request => citationProviderID(request.url) === id
+    ).length;
+    const waitForProviders = minCount => waitFor(
+        () => expectedProviders.every(id => countByProvider(id) >= minCount),
+        { attempts: 300 }
+    );
+
+    const firstHost = await waitFor(() => mainWindow.tabRoot('tab-2'));
+    const firstShadow = firstHost.shadowRoot;
+    assert.match(
+        firstShadow.querySelector('.citation-graph-title').textContent,
+        /My Library/
+    );
+    await waitForProviders(1);
+    const firstSignals = [...referenceSignals];
+
+    firstShadow.querySelector('[data-action="refresh"]').dispatchEvent(
+        new mainWindow.document.defaultView.Event('click', { bubbles: true })
+    );
+    await waitFor(() => firstSignals.every(signal => signal.aborted));
+    const secondStart = firstSignals.length;
+    await waitForProviders(2);
+    const secondSignals = referenceSignals.slice(secondStart);
+
+    globalThis.onMainWindowUnload({ window: mainWindow });
+    await waitFor(() => secondSignals.every(signal => signal.aborted));
+    assert.equal(mainWindow.tabRoot('tab-2'), null);
+
+    // The unloaded window's Markdown and Graph tabs are released with it, so the
+    // graph is opened again from the new tab of the next window.
+    toolbarButtons[0].click();
+    const reopenedRoot = await waitFor(() => mainWindow.tabRoot('tab-3'));
+    const reopenedGraphButton = await waitFor(() => {
+        const button = reopenedRoot.shadowRoot
+            .querySelector('#mktero-citation-graph');
+        return button && !button.hidden && !button.disabled ? button : null;
+    });
+    const thirdStart = referenceSignals.length;
+    reopenedGraphButton.click();
+    await waitFor(() => mainWindow.tabRoot('tab-4'));
+    await waitForProviders(3);
+    const shutdownSignals = referenceSignals.slice(thirdStart);
+    globalThis.shutdown();
+    await waitFor(() => shutdownSignals.every(signal => signal.aborted));
+    assert.equal(referenceNotifier.count(), 0);
+    assert.equal(mainWindow.tabRoot('tab-4'), null);
+
+    const requestsByProvider = Object.groupBy(requests, request => (
+        citationProviderID(request.url)
+    ));
+    assert.ok(requestsByProvider['semantic-scholar'].length >= 3);
+    assert.ok(requestsByProvider['open-citations'].length >= 3);
+    assert.ok(requestsByProvider.openalex.length >= 3);
+    assert.ok(requestsByProvider.crossref.length >= 3);
+    assert.ok(requests.every(request => (
+        !request.url.includes('LOCAL-ITEM-KEY')
+        && !request.url.includes('libraryID')
+        && !request.url.includes('Library%20paper')
+        && !String(request.options.body || '').includes('LOCAL-ITEM-KEY')
+    )));
+    assert.ok(requestsByProvider['semantic-scholar'].every(request => (
+        !request.options.headers['x-api-key']
+    )));
+    assert.ok(requestsByProvider['open-citations'].every(request => (
+        !request.options.headers.authorization
+    )));
+    assert.ok(requestsByProvider.openalex.every(request => (
+        !new URL(request.url).searchParams.has('api_key')
+    )));
+    assert.ok(errors.every(error => (
+        !String(error?.message || error).includes('semantic-secret')
+        && !String(error?.message || error).includes('openalex-secret')
+        && !String(error?.message || error).includes('open-citations-secret')
+    )));
+});
+
+test('aborts live AI SDK requests across bootstrap translation lifecycles', {
+    timeout: 15_000,
+}, async t => {
+    const previousGlobals = captureGlobals([
+        'Zotero',
+        'IOUtils',
+        'PathUtils',
+        'fetch',
+        'startup',
+        'shutdown',
+        'Services',
+        '__MKTERO_MARKDOWN_STYLES__',
+    ]);
+    const profilePath = await mkdtemp(path.join(
+        os.tmpdir(),
+        'mktero-translation-bootstrap-'
+    ));
+    const pdfPath = path.join(profilePath, 'paper.pdf');
+    const pdfData = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55]);
+    await writeFile(pdfPath, pdfData);
+    const ioUtils = createNodeIOUtils();
+    const pathUtils = {
+        join: path.join,
+        parent: path.dirname,
+        filename: path.basename,
+        tempDir: path.join(profilePath, 'tmp'),
+    };
+    const chatSignals = [];
+    const errors = [];
+    let toolbarHandler;
+    const mainWindow = createMainWindow(AbortController, []);
+    const item = {
+        id: 42,
+        key: 'PDFKEY42',
+        libraryID: 1,
+        attachmentFilename: 'paper.pdf',
+        parentItem: null,
+        isPDFAttachment: () => true,
+        getDisplayTitle: () => 'Paper',
+        getFilePathAsync: async () => pdfPath,
+        getAnnotations: () => [],
+    };
+    const preferences = new Map([
+        ['extensions.dinhtree.cacheEnabled', true],
+        ['extensions.mktero.aiProvider', 'custom'],
+        ['extensions.mktero.aiProtocol', 'openai-chat-completions'],
+        ['extensions.mktero.aiApiBase', 'https://ai.example.com/v1'],
+        ['extensions.mktero.aiApiKey', 'test-token'],
+        ['extensions.mktero.aiModel', 'test-chat'],
+        ['extensions.mktero.aiTargetLanguage', 'zh-CN'],
+        ['extensions.mktero.aiRequestTimeoutMs', 120_000],
+        ['extensions.mktero.aiMaxOutputTokens', 2_048],
+    ]);
+    const observerService = createObserverService();
+    globalThis.Zotero = {
+        version: '9.0.6',
+        locale: 'en-US',
+        uiReadyPromise: Promise.resolve(),
+        Profile: { dir: profilePath },
+        Session: { state: { windows: [] } },
+        Prefs: { get: key => preferences.get(key) ?? '' },
+        Items: {
+            get: () => item,
+            getAsync: async () => item,
+            loadDataTypes: async () => {},
+        },
+        PreferencePanes: {
+            register: async options => options.id,
+            unregister() {},
+        },
+        Reader: {
+            registerEventListener(_type, handler) {
+                toolbarHandler = handler;
+            },
+        },
+        getMainWindow: () => mainWindow,
+        debug() {},
+        logError(error) { errors.push(error); },
+    };
+    globalThis.IOUtils = ioUtils;
+    globalThis.PathUtils = pathUtils;
+    globalThis.Services = { obs: observerService };
+    globalThis.__MKTERO_MARKDOWN_STYLES__ = readFileSync(
+        new URL('../ui/markdown.css', import.meta.url),
+        'utf8'
+    );
+    globalThis.fetch = async (url, { signal } = {}) => {
+        if (!String(url).endsWith('/chat/completions')) {
+            throw new Error('offline MinerU test transport');
+        }
+        chatSignals.push(signal);
+        return new Promise((_, reject) => {
+            const abort = () => {
+                const error = signal.reason || new Error('aborted');
+                if (!error.name) error.name = 'AbortError';
+                reject(error);
+            };
+            if (signal.aborted) abort();
+            else signal.addEventListener('abort', abort, { once: true });
+        });
+    };
+
+    t.after(async () => {
+        globalThis.shutdown?.();
+        mainWindow.document.defaultView.close();
+        restoreGlobals(previousGlobals);
+        await rm(profilePath, { recursive: true, force: true });
+    });
+
+    const cacheKey = await createMinerUCacheKey(pdfData);
+    await createZoteroMarkdownCache({
+        zotero: globalThis.Zotero,
+        ioUtils,
+        pathUtils,
+    }).put(cacheKey, {
+        markdown: '# Paper\n\nTranslate this paragraph.',
+        assets: [],
+        sourceMap: [],
+        extractedPages: 1,
+        totalPages: 1,
+    });
+    await import('../src/bootstrap.js?translation-lifecycle-regression');
+    await globalThis.startup({
+        id: 'mktero@tenglvjun.github.io',
+        rootURI: 'resource://mktero/',
+    });
+    const toolbarButtons = [];
+    toolbarHandler({
+        reader: { type: 'pdf', itemID: 42 },
+        doc: createToolbarDocument(),
+        append: button => toolbarButtons.push(button),
+    });
+
+    toolbarButtons[0].click();
+    let root = await waitFor(() => mainWindow.tabRoot('tab-1'));
+    let shadow = root.shadowRoot;
+    await waitFor(() => !shadow.querySelector(
+        '#mktero-translate-document'
+    )?.disabled);
+
+    startTranslation(shadow);
+    const exitSignal = await waitFor(() => chatSignals[0]);
+    shadow.querySelector('#mktero-translate-document').click();
+    await waitFor(() => exitSignal.aborted);
+    await waitFor(() => shadow.querySelector(
+        '#mktero-translate-document'
+    )?.getAttribute('aria-busy') === 'false');
+
+    startTranslation(shadow);
+    const cacheClearSignal = await waitFor(() => chatSignals[1]);
+    observerService.notifyObservers(null, 'mktero-cache-cleared');
+    await waitFor(() => cacheClearSignal.aborted);
+    await waitFor(() => shadow.querySelector(
+        '#mktero-translate-document'
+    )?.getAttribute('aria-busy') === 'false');
+    const translationViewButtons = [...shadow.querySelectorAll(
+        '[data-translation-view]'
+    )];
+    assert.equal(
+        translationViewButtons.every(button => button.disabled),
+        true
+    );
+    assert.equal(
+        shadow.querySelector('[data-translation-view="original"]')
+            ?.getAttribute('aria-checked'),
+        'true'
+    );
+
+    startTranslation(shadow);
+    const reparseSignal = await waitFor(() => chatSignals[2]);
+    shadow.querySelector('#mktero-reparse').click();
+    await waitFor(() => reparseSignal.aborted);
+    await waitFor(() => !shadow.querySelector('#mktero-reparse')?.disabled);
+    await waitFor(() => shadow.querySelector(
+        '#mktero-translate-document'
+    )?.getAttribute('aria-busy') === 'false');
+
+    startTranslation(shadow);
+    const closeSignal = await waitFor(() => chatSignals[3]);
+    mainWindow.Zotero_Tabs.close('tab-1');
+    await waitFor(() => closeSignal.aborted);
+
+    toolbarButtons[0].click();
+    root = await waitFor(() => mainWindow.tabRoot('tab-2'));
+    shadow = root.shadowRoot;
+    await waitFor(() => !shadow.querySelector(
+        '#mktero-translate-document'
+    )?.disabled);
+    startTranslation(shadow);
+    const shutdownSignal = await waitFor(() => chatSignals[4]);
+    globalThis.shutdown();
+    await waitFor(() => shutdownSignal.aborted);
+    assert.equal(observerService.count('mktero-cache-cleared'), 0);
+
+    assert.deepEqual(
+        [exitSignal, cacheClearSignal, reparseSignal, closeSignal, shutdownSignal]
+            .map(signal => signal.aborted),
+        [true, true, true, true, true]
+    );
+    assert.ok(errors.every(error => !String(error).includes('test-token')));
+});
+
+test('translates in a main window opened after the startup window closed', {
+    timeout: 15_000,
+}, async t => {
+    const previousGlobals = captureGlobals([
+        'Zotero',
+        'IOUtils',
+        'PathUtils',
+        'fetch',
+        'startup',
+        'shutdown',
+        'onMainWindowLoad',
+        'onMainWindowUnload',
+        'Services',
+        '__MKTERO_MARKDOWN_STYLES__',
+    ]);
+    const profilePath = await mkdtemp(path.join(
+        os.tmpdir(),
+        'mktero-translation-reopen-'
+    ));
+    const pdfPath = path.join(profilePath, 'paper.pdf');
+    const pdfData = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55]);
+    await writeFile(pdfPath, pdfData);
+    const ioUtils = createNodeIOUtils();
+    const pathUtils = {
+        join: path.join,
+        parent: path.dirname,
+        filename: path.basename,
+        tempDir: path.join(profilePath, 'tmp'),
+    };
+    const chatRequests = [];
+    const timers = [];
+    const errors = [];
+    let toolbarHandler;
+    // On macOS Zotero keeps running after its main window closes. The closed
+    // window's fetch and timers then throw, as Gecko does.
+    const createReopenableWindow = name => {
+        const view = createMainWindow(AbortController, []);
+        const assertOpen = () => {
+            if (!view.closed) return;
+            const error = new Error(`NS_ERROR_NOT_INITIALIZED from ${name}`);
+            error.name = 'NS_ERROR_NOT_INITIALIZED';
+            throw error;
+        };
+        view.closed = false;
+        view.setTimeout = (_callback, delay) => {
+            assertOpen();
+            timers.push(`${name} ${delay}`);
+            return timers.length;
+        };
+        view.clearTimeout = () => assertOpen();
+        view.fetch = async (url, { signal } = {}) => {
+            assertOpen();
+            if (!String(url).endsWith('/chat/completions')) {
+                throw new Error('offline test transport');
+            }
+            chatRequests.push({ window: name, signal });
+            return new Promise((_, reject) => {
+                const abort = () => {
+                    const error = signal.reason || new Error('aborted');
+                    if (!error.name) error.name = 'AbortError';
+                    reject(error);
+                };
+                if (signal.aborted) abort();
+                else signal.addEventListener('abort', abort, { once: true });
+            });
+        };
+        return view;
+    };
+    const firstWindow = createReopenableWindow('first');
+    const secondWindow = createReopenableWindow('second');
+    let currentWindow = firstWindow;
+    const item = {
+        id: 42,
+        key: 'PDFKEY42',
+        libraryID: 1,
+        attachmentFilename: 'paper.pdf',
+        parentItem: null,
+        isPDFAttachment: () => true,
+        getDisplayTitle: () => 'Paper',
+        getFilePathAsync: async () => pdfPath,
+        getAnnotations: () => [],
+    };
+    const preferences = new Map([
+        ['extensions.dinhtree.cacheEnabled', true],
+        ['extensions.mktero.aiProvider', 'custom'],
+        ['extensions.mktero.aiProtocol', 'openai-chat-completions'],
+        ['extensions.mktero.aiApiBase', 'https://ai.example.com/v1'],
+        ['extensions.mktero.aiApiKey', 'test-token'],
+        ['extensions.mktero.aiModel', 'test-chat'],
+        ['extensions.mktero.aiTargetLanguage', 'zh-CN'],
+        ['extensions.mktero.aiRequestTimeoutMs', 120_000],
+        ['extensions.mktero.aiMaxOutputTokens', 2_048],
+    ]);
+    globalThis.Zotero = {
+        version: '9.0.6',
+        locale: 'en-US',
+        uiReadyPromise: Promise.resolve(),
+        Profile: { dir: profilePath },
+        Session: { state: { windows: [] } },
+        Prefs: { get: key => preferences.get(key) ?? '' },
+        Items: {
+            getAsync: async () => item,
+            loadDataTypes: async () => {},
+        },
+        PreferencePanes: {
+            register: async options => options.id,
+            unregister() {},
+        },
+        Reader: {
+            registerEventListener(_type, handler) {
+                toolbarHandler = handler;
+            },
+        },
+        getMainWindow: () => currentWindow,
+        debug() {},
+        logError(error) { errors.push(error); },
+    };
+    globalThis.IOUtils = ioUtils;
+    globalThis.PathUtils = pathUtils;
+    globalThis.Services = { obs: createObserverService() };
+    globalThis.__MKTERO_MARKDOWN_STYLES__ = readFileSync(
+        new URL('../ui/markdown.css', import.meta.url),
+        'utf8'
+    );
+    globalThis.fetch = async () => {
+        throw new Error('offline sandbox test transport');
+    };
+
+    t.after(async () => {
+        globalThis.shutdown?.();
+        firstWindow.document.defaultView.close();
+        secondWindow.document.defaultView.close();
+        restoreGlobals(previousGlobals);
+        await rm(profilePath, { recursive: true, force: true });
+    });
+
+    const cacheKey = await createMinerUCacheKey(pdfData);
+    await createZoteroMarkdownCache({
+        zotero: globalThis.Zotero,
+        ioUtils,
+        pathUtils,
+    }).put(cacheKey, {
+        markdown: '# Paper\n\nTranslate this paragraph.',
+        assets: [],
+        sourceMap: [],
+        extractedPages: 1,
+        totalPages: 1,
+    });
+    await import('../src/bootstrap.js?translation-window-reopen-regression');
+    await globalThis.startup({
+        id: 'mktero@tenglvjun.github.io',
+        rootURI: 'resource://mktero/',
+    });
+    const openTranslatableTab = async view => {
+        const toolbarButtons = [];
+        toolbarHandler({
+            reader: { type: 'pdf', itemID: 42 },
+            doc: createToolbarDocument(),
+            append: button => toolbarButtons.push(button),
+        });
+        toolbarButtons[0].click();
+        const root = await waitFor(() => view.tabRoot('tab-1'));
+        await waitFor(() => !root.shadowRoot.querySelector(
+            '#mktero-translate-document'
+        )?.disabled);
+        return root.shadowRoot;
+    };
+
+    startTranslation(await openTranslatableTab(firstWindow));
+    const firstRequest = await waitFor(() => chatRequests[0]);
+    assert.equal(firstRequest.window, 'first');
+    firstWindow.Zotero_Tabs.close('tab-1');
+    await waitFor(() => firstRequest.signal.aborted);
+
+    globalThis.onMainWindowUnload({ window: firstWindow });
+    firstWindow.closed = true;
+    currentWindow = secondWindow;
+    globalThis.onMainWindowLoad({ window: secondWindow });
+
+    startTranslation(await openTranslatableTab(secondWindow));
+    const secondRequest = await waitFor(() => chatRequests[1]);
+    assert.equal(secondRequest.window, 'second');
+    // The reasoning catalog loads once at startup, then one timer per request.
+    assert.deepEqual(timers, ['first 30000', 'first 120000', 'second 120000']);
+    secondWindow.Zotero_Tabs.close('tab-1');
+    await waitFor(() => secondRequest.signal.aborted);
+    assert.deepEqual(
+        errors.filter(error => /NS_ERROR_NOT_INITIALIZED/u.test(String(error?.stack || error))),
+        []
+    );
+});
+
+test('uses the language menu without changing the default translation language', {
+    timeout: 10_000,
+}, async t => {
+    const previousGlobals = captureGlobals([
+        'Zotero',
+        'IOUtils',
+        'PathUtils',
+        'fetch',
+        'startup',
+        'shutdown',
+        'Services',
+        '__MKTERO_MARKDOWN_STYLES__',
+    ]);
+    const profilePath = await mkdtemp(path.join(
+        os.tmpdir(),
+        'mktero-translation-language-'
+    ));
+    const pdfPath = path.join(profilePath, 'paper.pdf');
+    const pdfData = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55]);
+    const markdown = '# Paper';
+    await writeFile(pdfPath, pdfData);
+    const ioUtils = createNodeIOUtils();
+    const pathUtils = {
+        join: path.join,
+        parent: path.dirname,
+        filename: path.basename,
+        tempDir: path.join(profilePath, 'tmp'),
+    };
+    const preferences = new Map([
+        ['extensions.dinhtree.cacheEnabled', true],
+        ['extensions.mktero.aiProvider', 'custom'],
+        ['extensions.mktero.aiProtocol', 'openai-chat-completions'],
+        ['extensions.mktero.aiApiBase', 'https://ai.example.com/v1'],
+        ['extensions.mktero.aiApiKey', 'test-token'],
+        ['extensions.mktero.aiModel', 'test-chat'],
+        ['extensions.mktero.aiTargetLanguage', 'ko-KR'],
+        ['extensions.mktero.aiStreaming', false],
+    ]);
+    const preferenceObservers = new Map();
+    const unregisteredObservers = [];
+    const errors = [];
+    let toolbarHandler;
+    const providerRequests = [];
+    const providerReplies = [];
+    const mainWindow = createMainWindow(AbortController, []);
+    const secondMainWindow = createMainWindow(AbortController, []);
+    let activeMainWindow = mainWindow;
+    globalThis.Zotero = {
+        version: '9.0.6',
+        locale: 'en-US',
+        uiReadyPromise: Promise.resolve(),
+        Profile: { dir: profilePath },
+        Session: { state: { windows: [] } },
+        Prefs: {
+            get: key => preferences.get(key) ?? '',
+            registerObserver(key, callback) {
+                const id = `${key}-${preferenceObservers.size}`;
+                preferenceObservers.set(key, { callback, id });
+                return id;
+            },
+            unregisterObserver(id) {
+                unregisteredObservers.push(id);
+                for (const [key, observer] of preferenceObservers) {
+                    if (observer.id === id) preferenceObservers.delete(key);
+                }
+            },
+        },
+        Items: {
+            getAsync: async itemID => ({
+                id: itemID,
+                key: `PDFKEY${itemID}`,
+                libraryID: 1,
+                attachmentFilename: 'paper.pdf',
+                parentItem: null,
+                isPDFAttachment: () => true,
+                getDisplayTitle: () => 'Paper',
+                getFilePathAsync: async () => pdfPath,
+                getAnnotations: () => [],
+            }),
+            loadDataTypes: async () => {},
+        },
+        PreferencePanes: {
+            register: async options => options.id,
+            unregister() {},
+        },
+        Reader: {
+            registerEventListener(_type, handler) {
+                toolbarHandler = handler;
+            },
+        },
+        getMainWindow: () => activeMainWindow,
+        debug() {},
+        logError(error) { errors.push(error); },
+    };
+    globalThis.IOUtils = ioUtils;
+    globalThis.PathUtils = pathUtils;
+    globalThis.Services = { obs: createObserverService() };
+    globalThis.fetch = async (_url, { signal, body } = {}) => {
+        const request = {
+            signal,
+            body: JSON.parse(body),
+        };
+        providerRequests.push(request);
+        if (providerReplies.length) {
+            const reply = providerReplies.shift();
+            return new Response(JSON.stringify({
+                id: 'chatcmpl-translation-test',
+                object: 'chat.completion',
+                created: 1,
+                model: 'test-chat',
+                choices: [{
+                    index: 0,
+                    message: {
+                        role: 'assistant',
+                        content: reply(request.body),
+                    },
+                    finish_reason: 'stop',
+                }],
+            }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+            });
+        }
+        return new Promise((_, reject) => {
+            const abort = () => reject(signal.reason || Object.assign(
+                new Error('aborted'),
+                { name: 'AbortError' }
+            ));
+            if (signal.aborted) abort();
+            else signal.addEventListener('abort', abort, { once: true });
+        });
+    };
+    globalThis.__MKTERO_MARKDOWN_STYLES__ = readFileSync(
+        new URL('../ui/markdown.css', import.meta.url),
+        'utf8'
+    );
+
+    t.after(async () => {
+        globalThis.shutdown?.();
+        mainWindow.document.defaultView.close();
+        secondMainWindow.document.defaultView.close();
+        restoreGlobals(previousGlobals);
+        await rm(profilePath, { recursive: true, force: true });
+    });
+
+    const cacheKey = await createMinerUCacheKey(pdfData);
+    const cache = createZoteroMarkdownCache({
+        zotero: globalThis.Zotero,
+        ioUtils,
+        pathUtils,
+    });
+    await cache.put(cacheKey, {
+        markdown,
+        assets: [],
+        sourceMap: [],
+        extractedPages: 1,
+        totalPages: 1,
+    });
+    await putCachedTranslation(cache, cacheKey, markdown, {
+        targetLanguage: 'zh-CN',
+        translatedMarkdown: '# \u8bba\u6587',
+    });
+    await putCachedTranslation(cache, cacheKey, markdown, {
+        targetLanguage: 'ja-JP',
+        translatedMarkdown: '# \u8ad6\u6587',
+    });
+    await putCachedTranslation(cache, cacheKey, markdown, {
+        targetLanguage: 'fr-FR',
+        translatedMarkdown: '# Paper',
+        partial: true,
+    });
+
+    await import('../src/bootstrap.js?translation-language-cache-regression');
+    await globalThis.startup({
+        id: 'mktero@tenglvjun.github.io',
+        rootURI: 'resource://mktero/',
+    });
+    const toolbarButtons = [];
+    toolbarHandler({
+        reader: { type: 'pdf', itemID: 42 },
+        doc: createToolbarDocument(),
+        append: button => toolbarButtons.push(button),
+    });
+    toolbarButtons[0].click();
+    const root = await waitFor(() => mainWindow.tabRoot('tab-1'));
+    const shadow = root.shadowRoot;
+    const translatedMode = shadow.querySelector(
+        '[data-translation-view="translated"]'
+    );
+    const translate = shadow.querySelector('#mktero-translate-document');
+    await waitFor(() => translatedMode.textContent === 'Simplified Chinese');
+    assert.equal(
+        shadow.querySelector('[data-translation-view="original"]')
+            .getAttribute('aria-checked'),
+        'true'
+    );
+    assert.equal(translate.hidden, true);
+    translatedMode.click();
+    const languageOptions = () => [...shadow.querySelectorAll(
+        '[data-translation-language]'
+    )];
+    assert.deepEqual(languageOptions().map(option => (
+        [
+            option.getAttribute('data-translation-language'),
+            option.getAttribute('data-translation-status'),
+        ]
+    )), [
+        ['zh-CN', 'complete'],
+        ['ja-JP', 'complete'],
+        ['zh-TW', 'missing'],
+        ['ko-KR', 'missing'],
+        ['es-ES', 'missing'],
+        ['fr-FR', 'partial'],
+        ['pt-BR', 'missing'],
+    ]);
+    languageOptions()[0].click();
+    await waitFor(() => shadow.textContent.includes('\u8bba\u6587'));
+
+    translatedMode.click();
+    languageOptions()[1].click();
+    await waitFor(() => translatedMode.textContent === 'Japanese');
+    assert.match(shadow.textContent, /\u8ad6\u6587/);
+    assert.equal(preferences.get('extensions.mktero.aiTargetLanguage'), 'ko-KR');
+    assert.equal(translate.hidden, true);
+    assert.equal(providerRequests.length, 0);
+
+    preferences.set('extensions.mktero.aiTargetLanguage', 'zh-CN');
+    const chineseChange = preferenceObservers.get(
+        'extensions.mktero.aiTargetLanguage'
+    ).callback('zh-CN');
+    await chineseChange;
+    assert.equal(translatedMode.textContent, 'Japanese');
+    assert.match(shadow.textContent, /\u8ad6\u6587/);
+    assert.equal(translate.hidden, true);
+
+    activeMainWindow = secondMainWindow;
+    const secondToolbarButtons = [];
+    toolbarHandler({
+        reader: { type: 'pdf', itemID: 43 },
+        doc: createToolbarDocument(),
+        append: button => secondToolbarButtons.push(button),
+    });
+    secondToolbarButtons[0].click();
+    const secondRoot = await waitFor(() => secondMainWindow.tabRoot('tab-1'));
+    const secondShadow = secondRoot.shadowRoot;
+    const secondTranslatedMode = secondShadow.querySelector(
+        '[data-translation-view="translated"]'
+    );
+    await waitFor(() => secondTranslatedMode.textContent
+        === 'Simplified Chinese');
+    secondTranslatedMode.click();
+    secondShadow.querySelector(
+        '[data-translation-language="zh-CN"]'
+    ).click();
+    await waitFor(() => secondShadow.textContent.includes('\u8bba\u6587'));
+
+    preferences.set('extensions.mktero.aiTargetLanguage', 'ja-JP');
+    const japaneseChange = preferenceObservers.get(
+        'extensions.mktero.aiTargetLanguage'
+    ).callback('ja-JP');
+    assert.equal(translate.hidden, true);
+    assert.equal(translatedMode.textContent, 'Japanese');
+    assert.match(shadow.textContent, /\u8ad6\u6587/);
+    await japaneseChange;
+    assert.equal(translatedMode.textContent, 'Japanese');
+    assert.equal(translate.hidden, true);
+    assert.equal(translatedMode.getAttribute('aria-checked'), 'true');
+    assert.match(shadow.textContent, /\u8ad6\u6587/);
+    assert.equal(secondTranslatedMode.textContent, 'Simplified Chinese');
+    assert.equal(secondTranslatedMode.getAttribute('aria-checked'), 'true');
+    assert.match(secondShadow.textContent, /\u8bba\u6587/);
+
+    translatedMode.click();
+    languageOptions().find(option => (
+        option.getAttribute('data-translation-language') === 'ko-KR'
+    )).click();
+    const koreanRequest = await waitFor(() => providerRequests[0]);
+    assert.match(koreanRequest.body.messages[0].content, /Korean/);
+    assert.equal(preferences.get('extensions.mktero.aiTargetLanguage'), 'ja-JP');
+    assert.equal(translate.hidden, true);
+    assert.equal(translatedMode.textContent, 'Japanese');
+    assert.match(shadow.textContent, /\u8ad6\u6587/);
+    preferences.set('extensions.mktero.aiTargetLanguage', 'es-ES');
+    await preferenceObservers.get(
+        'extensions.mktero.aiTargetLanguage'
+    ).callback('es-ES');
+    assert.equal(koreanRequest.signal.aborted, false);
+    assert.equal(translatedMode.textContent, 'Japanese');
+    translatedMode.click();
+    shadow.querySelector('#mktero-cancel-translation-language').click();
+    await waitFor(() => koreanRequest.signal.aborted);
+    await waitFor(() => translatedMode.getAttribute('aria-expanded') === 'false');
+    await waitFor(() => languageOptions().every(option => !option.disabled));
+
+    translatedMode.click();
+    languageOptions().find(option => (
+        option.getAttribute('data-translation-language') === 'fr-FR'
+    )).click();
+    const frenchRequest = await waitFor(() => providerRequests[1]);
+    assert.match(frenchRequest.body.messages[0].content, /French/);
+    assert.equal(preferences.get('extensions.mktero.aiTargetLanguage'), 'es-ES');
+    assert.equal(translatedMode.textContent, 'Japanese');
+    assert.match(shadow.textContent, /\u8ad6\u6587/);
+    translatedMode.click();
+    shadow.querySelector('#mktero-cancel-translation-language').click();
+    await waitFor(() => frenchRequest.signal.aborted);
+    await waitFor(() => languageOptions().every(option => !option.disabled));
+
+    providerReplies.push(body => JSON.stringify(
+        JSON.parse(body.messages.at(-1).content).map(entry => ({
+            id: entry.id,
+            translatedMarkdown: '# 한국어 논문',
+        }))
+    ));
+    translatedMode.click();
+    languageOptions().find(option => (
+        option.getAttribute('data-translation-language') === 'ko-KR'
+    )).click();
+    await waitFor(() => translatedMode.textContent === 'Korean');
+    assert.match(shadow.textContent, /한국어 논문/);
+    assert.equal(preferences.get('extensions.mktero.aiTargetLanguage'), 'es-ES');
+    assert.equal(translate.hidden, true);
+
+    const invalidReply = body => JSON.stringify(
+        JSON.parse(body.messages.at(-1).content).map(entry => ({
+            id: entry.id,
+            translatedMarkdown: '<script>invalid</script>',
+        }))
+    );
+    providerReplies.push(invalidReply, invalidReply, invalidReply);
+    translatedMode.click();
+    shadow.querySelector('#mktero-retranslate-document').click();
+    await waitFor(() => providerRequests.length === 6);
+    await waitFor(() => languageOptions().every(option => !option.disabled));
+    assert.equal(translatedMode.textContent, 'Korean');
+    assert.match(shadow.textContent, /한국어 논문/);
+    assert.equal(translate.hidden, true);
+    translatedMode.click();
+    assert.equal(languageOptions().find(option => (
+        option.getAttribute('data-translation-language') === 'ko-KR'
+    )).getAttribute('data-translation-status'), 'complete');
+    assert.ok(errors.some(error => error?.name === 'AbortError'));
+    assert.ok(errors.every(error => !String(error).includes('test-token')));
+
+    providerReplies.push(body => JSON.stringify(
+        JSON.parse(body.messages.at(-1).content).map(entry => ({
+            id: entry.id,
+            translatedMarkdown: '# 수정된 논문',
+        }))
+    ));
+    shadow.querySelector('[data-translation-view="original"]').click();
+    shadow.querySelector('#mktero-correction-toggle').click();
+    const editorElement = shadow.querySelector('.cm-editor');
+    const editorView = EditorView.findFromDOM(editorElement);
+    editorView.posAtCoords = () => 3;
+    const content = shadow.querySelector('.cm-content');
+    content.dispatchEvent(new mainWindow.document.defaultView.MouseEvent(
+        'dblclick', {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+        }
+    ));
+    assert.equal(content.getAttribute('contenteditable'), 'true');
+    editorView.dispatch({
+        changes: { from: 2, to: 7, insert: 'Study' },
+    });
+    const saveCorrection = shadow.querySelector(
+        '.mktero-correction-editor-save'
+    );
+    assert.equal(saveCorrection.disabled, false);
+    const errorsBeforeCorrection = errors.length;
+    saveCorrection.click();
+    const correctionConfirmation = await waitFor(() => shadow.querySelector(
+        '.mktero-confirmation-dialog'
+    ));
+    assert.equal(
+        correctionConfirmation.querySelector(
+            '.mktero-confirmation-title'
+        ).textContent,
+        'Retranslate changed block?'
+    );
+    correctionConfirmation.querySelector(
+        '[data-confirmation-action="confirm"]'
+    ).click();
+    const correctionRequest = await waitFor(() => providerRequests[6]);
+    assert.deepEqual(
+        JSON.parse(correctionRequest.body.messages.at(-1).content).map(
+            entry => entry.sourceMarkdown
+        ),
+        ['# Study']
+    );
+    await waitFor(() => shadow.querySelector(
+        '#mktero-translate-document'
+    )?.getAttribute('aria-busy') === 'false');
+    const correctedCached = await cache.getTranslationByLanguage(
+        cacheKey,
+        'ko-KR'
+    );
+    assert.equal(correctedCached.translatedMarkdown, '# 수정된 논문',
+        JSON.stringify(errors.slice(errorsBeforeCorrection).map(error => (
+            error?.message || String(error)
+        ))));
+
+    mainWindow.Zotero_Tabs.close('tab-1');
+    activeMainWindow = mainWindow;
+    toolbarButtons[0].click();
+    const reopenedRoot = await waitFor(() => mainWindow.tabRoot('tab-2'));
+    const reopenedShadow = reopenedRoot.shadowRoot;
+    const reopenedTranslatedMode = reopenedShadow.querySelector(
+        '[data-translation-view="translated"]'
+    );
+    await waitFor(() => reopenedTranslatedMode.textContent === 'Korean');
+    reopenedTranslatedMode.click();
+    reopenedShadow.querySelector(
+        '[data-translation-language="ko-KR"]'
+    ).click();
+    await waitFor(() => reopenedShadow.querySelector(
+        '.cm-content'
+    ).textContent.includes('수정된 논문'));
+    assert.match(
+        reopenedShadow.querySelector('.cm-content').textContent,
+        /수정된 논문/
+    );
+    assert.equal(providerRequests.length, 7);
+
+    await t.test(
+        'restores cached translation after restoring all corrections',
+        async () => {
+            await putCachedTranslation(cache, cacheKey, markdown, {
+                targetLanguage: 'ko-KR',
+                translatedMarkdown: '# 한국어 논문',
+            });
+            mainWindow.Zotero_Tabs.close('tab-2');
+            toolbarButtons[0].click();
+            const restoredRoot = await waitFor(() => (
+                mainWindow.tabRoot('tab-3')
+            ));
+            const restoredShadow = restoredRoot.shadowRoot;
+            const restoreTranslate = restoredShadow.querySelector(
+                '#mktero-translate-document'
+            );
+            await waitFor(() => restoredShadow.querySelector(
+                '.cm-content'
+            ).textContent.includes('Study'));
+            assert.equal(restoreTranslate.hidden, true);
+            assert.equal(providerRequests.length, 7);
+
+            restoredShadow.querySelector('#mktero-document-actions').click();
+            const restoreCorrections = restoredShadow.querySelector(
+                '#mktero-restore-corrections'
+            );
+            assert.equal(restoreCorrections.hidden, false);
+            assert.equal(restoreCorrections.disabled, false);
+            restoreCorrections.click();
+            const restoreConfirmation = await waitFor(() => (
+                restoredShadow.querySelector('.mktero-confirmation-dialog')
+            ));
+            restoreConfirmation.querySelector(
+                '[data-confirmation-action="confirm"]'
+            ).click();
+
+            const restoredTranslatedMode = restoredShadow.querySelector(
+                '[data-translation-view="translated"]'
+            );
+            await waitFor(() => restoredTranslatedMode.textContent
+                === 'Korean');
+            await waitFor(() => restoredTranslatedMode.disabled === false);
+            assert.equal(restoreTranslate.hidden, true);
+            restoredTranslatedMode.click();
+            const restoredChineseOption = restoredShadow.querySelector(
+                '[data-translation-language="zh-CN"]'
+            );
+            await waitFor(() => restoredChineseOption.disabled === false);
+            restoredChineseOption.click();
+            await waitFor(() => restoredShadow.querySelector(
+                '.cm-content'
+            ).textContent.includes('论文'));
+            assert.equal(providerRequests.length, 7);
+        }
+    );
+
+    const targetObserverID = preferenceObservers.get(
+        'extensions.mktero.aiTargetLanguage'
+    ).id;
+    globalThis.shutdown();
+    assert.ok(unregisteredObservers.includes(targetObserverID));
+});
+
+test('uses the Zotero window AbortController when the plugin sandbox has none', {
+    timeout: 5_000,
+}, async t => {
+    // Keep jsdom's host globals intact: its stylesheet loader also uses the
+    // Node AbortController. Only the plugin sandbox should lack one.
+    const context = vm.createContext({
+        console,
+        URL,
+        TextEncoder,
+        TextDecoder,
+        ReadableStream,
+        TransformStream,
+        WritableStream,
+        Blob,
+        FormData,
+        Response,
+        Request,
+        Headers,
+        btoa,
+        fetch: async () => { throw new Error('Unexpected network request'); },
+        setTimeout,
+        clearTimeout,
+    });
+    const alerts = [];
+    const debugLogs = [];
+    const actionsTagsEvents = [];
+    let toolbarHandler;
+    let resolveOpenedPreferences;
+    const openedPreferences = new Promise(resolve => {
+        resolveOpenedPreferences = resolve;
+    });
+    let controllersCreated = 0;
+    const mainWindow = createMainWindow(class extends AbortController {
+        constructor() {
+            super();
+            controllersCreated++;
+        }
+    }, alerts);
+    context.Zotero = {
+        version: '9.0.6',
+        uiReadyPromise: Promise.resolve(),
+        Profile: { dir: '/tmp/mktero-test-profile' },
+        Session: { state: { windows: [] } },
+        Prefs: {
+            get(key) {
+                if (key === 'extensions.dinhtree.cacheEnabled') return false;
+                if (key === 'extensions.dinhtree.conversionProvider') {
+                    return 'mktero';
+                }
+                return '';
+            },
+        },
+        Items: {
+            getAsync: async () => ({
+                id: 42,
+                key: 'PDFKEY42',
+                libraryID: 1,
+                attachmentFilename: 'paper.pdf',
+                parentItem: null,
+                isPDFAttachment: () => true,
+                getDisplayTitle: () => 'Paper',
+                getFilePathAsync: async () => '/tmp/paper.pdf',
+            }),
+        },
+        ActionsTags: {
+            api: {
+                actionManager: {
+                    async dispatchActionByEvent(event, args) {
+                        actionsTagsEvents.push({ event, args });
+                    },
+                },
+            },
+        },
+        PreferencePanes: {
+            register: async options => options.id,
+            unregister() {},
+        },
+        Utilities: {
+            Internal: {
+                openPreferences(id) {
+                    resolveOpenedPreferences(id);
+                },
+            },
+        },
+        Reader: {
+            registerEventListener(_type, handler) {
+                toolbarHandler = handler;
+            },
+        },
+        getMainWindow: () => mainWindow,
+        debug(message) {
+            debugLogs.push(message);
+        },
+        logError() {},
+    };
+    context.IOUtils = {
+        exists: async () => false,
+        getChildren: async () => [],
+        read: async () => new Uint8Array([1]),
+        stat: async () => ({ size: 0 }),
+        write: async () => {},
+    };
+    context.PathUtils = {
+        join: path.join,
+        parent: path.dirname,
+        filename: path.basename,
+    };
+    context.__MKTERO_MARKDOWN_STYLES__ = readFileSync(
+        new URL('../ui/markdown.css', import.meta.url),
+        'utf8'
+    );
+
+    t.after(() => {
+        context.shutdown?.();
+        mainWindow.document.defaultView.close();
+    });
+
+    const { outputFiles } = await build({
+        entryPoints: [fileURLToPath(new URL('../src/bootstrap.js', import.meta.url))],
+        bundle: true,
+        format: 'iife',
+        platform: 'browser',
+        target: ['firefox115'],
+        write: false,
+        plugins: [pdfjsBuiltinPolyfillPlugin()],
+        define: { process: 'undefined', Buffer: 'undefined' },
+    });
+    vm.runInContext(outputFiles[0].text, context);
+    // PDF.js bridges this during module evaluation. Remove only that sandbox
+    // copy so runtime actions must still fall back to the Zotero window.
+    delete context.AbortController;
+    assert.equal(context.AbortController, undefined);
+    await context.startup({
+        id: 'mktero@tenglvjun.github.io',
+        rootURI: 'resource://mktero/',
+    });
+    const appended = [];
+    toolbarHandler({
+        reader: { type: 'pdf', itemID: 42 },
+        doc: createToolbarDocument(),
+        append: button => appended.push(button),
+    });
+
+    appended[0].click();
+
+    assert.deepEqual(alerts, []);
+    assert.equal(await openedPreferences, 'dinhtree-preferences');
+    assert.equal(context.AbortController, undefined);
+    assert.ok(controllersCreated > 0);
+    assert.ok(debugLogs.some(message => message.includes('conversion started for item 42')));
+    assert.ok(debugLogs.some(message => message.includes('conversion failed for item 42')));
+    assert.deepEqual(actionsTagsEvents, []);
+});
+
+function isCitationProviderURL(value) {
+    return Boolean(citationProviderID(value));
+}
+
+function citationProviderID(value) {
+    const hostname = new URL(String(value)).hostname;
+    if (hostname === 'api.semanticscholar.org') return 'semantic-scholar';
+    if (hostname === 'api.opencitations.net') return 'open-citations';
+    if (hostname === 'api.openalex.org') return 'openalex';
+    if (hostname === 'api.crossref.org') return 'crossref';
+    return '';
+}
+
+function createMainWindow(AbortController, alerts) {
+    const { document } = new JSDOM(
+        '<!doctype html><html><body></body></html>',
+        { pretendToBeVisual: true }
+    ).window;
+    const tabs = new Map();
+    let nextTabID = 1;
+    const Zotero_Tabs = {
+        add(options) {
+            const id = `tab-${nextTabID++}`;
+            const children = [];
+            tabs.set(id, { options, children });
+            return {
+                id,
+                container: {
+                    appendChild(child) {
+                        children.push(child);
+                    },
+                },
+            };
+        },
+        select() {},
+        rename() {},
+        getState: () => [],
+        close(tabID) {
+            tabs.get(tabID)?.options.onClose?.();
+            tabs.delete(tabID);
+        },
+    };
+    return {
+        AbortController,
+        Zotero_Tabs,
+        document,
+        tabRoot(tabID) {
+            return tabs.get(tabID)?.children[0] || null;
+        },
+        alert(message) {
+            alerts.push(message);
+        },
+    };
+}
+
+function createObserverService() {
+    const listeners = new Map();
+    return {
+        addObserver(observer, topic) {
+            listeners.set(topic, observer);
+        },
+        removeObserver(observer, topic) {
+            if (listeners.get(topic) === observer) listeners.delete(topic);
+        },
+        notifyObservers(subject, topic) {
+            listeners.get(topic)?.observe(subject, topic);
+        },
+        count(topic) {
+            return Number(listeners.has(topic));
+        },
+    };
+}
+
+function createZoteroNotifier() {
+    let observer = null;
+    let observerID = null;
+    return {
+        notifications: 0,
+        registerObserver(nextObserver, _types, id) {
+            observer = nextObserver;
+            observerID = id;
+            return id;
+        },
+        unregisterObserver(id) {
+            if (id === observerID) {
+                observer = null;
+                observerID = null;
+            }
+        },
+        notify(event, type) {
+            this.notifications++;
+            observer?.notify(event, type);
+        },
+        count() {
+            return Number(Boolean(observer));
+        },
+    };
+}
+
+async function putCachedTranslation(cache, documentKey, source, {
+    targetLanguage,
+    translatedMarkdown,
+    partial = false,
+}) {
+    const translationKey = await sha256Hex(new TextEncoder().encode(
+        JSON.stringify({
+            documentKey,
+            source,
+            provider: 'custom',
+            protocol: 'openai-chat-completions',
+            apiBase: 'https://ai.example.com/v1',
+            model: 'test-chat',
+            reasoning: 'none',
+            targetLanguage,
+            promptVersion: TRANSLATION_PROMPT_VERSION,
+        })
+    ));
+    const blockID = 'translation-0-0-7-heading';
+    await cache.putTranslation(documentKey, translationKey, {
+        translatedMarkdown,
+        comparisonMarkdown: `${source}\n\n${translatedMarkdown}`,
+        blocks: [{ id: blockID, markdown: translatedMarkdown }],
+        model: 'test-chat',
+        targetLanguage,
+        promptVersion: TRANSLATION_PROMPT_VERSION,
+        partial,
+        failedBlocks: partial
+            ? [{ id: blockID, message: 'Incomplete translation' }]
+            : [],
+    });
+}
+
+function startTranslation(shadow) {
+    const trigger = shadow.querySelector('#mktero-translate-document');
+    assert.ok(trigger);
+    trigger.click();
+}
+
+async function waitFor(read, { attempts = 100 } = {}) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+        const value = read();
+        if (value) return value;
+        await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw new Error('Timed out waiting for the bootstrap test state');
+}
+
+function captureGlobals(names) {
+    return new Map(names.map(name => [name, globalThis[name]]));
+}
+
+function restoreGlobals(values) {
+    for (const [name, value] of values) {
+        if (value === undefined) delete globalThis[name];
+        else globalThis[name] = value;
+    }
+}
+
+function createNodeIOUtils() {
+    const atomicWrite = async (filePath, data, temporaryPath) => {
+        if (!temporaryPath) {
+            await writeFile(filePath, data);
+            return;
+        }
+        await writeFile(temporaryPath, data);
+        await rename(temporaryPath, filePath);
+    };
+    return {
+        async exists(filePath) {
+            try {
+                await access(filePath);
+                return true;
+            }
+            catch {
+                return false;
+            }
+        },
+        makeDirectory: (filePath, options = {}) => mkdir(filePath, {
+            recursive: options.ignoreExisting !== false,
+        }),
+        read: async filePath => new Uint8Array(await readFile(filePath)),
+        readUTF8: filePath => readFile(filePath, 'utf8'),
+        getChildren: async filePath => (await readdir(filePath))
+            .map(name => path.join(filePath, name)),
+        stat: async filePath => {
+            const value = await stat(filePath);
+            return {
+                type: value.isDirectory() ? 'directory' : 'regular',
+                size: value.size,
+            };
+        },
+        remove: (filePath, options = {}) => rm(filePath, {
+            recursive: Boolean(options.recursive),
+            force: Boolean(options.ignoreAbsent),
+        }),
+        write: (filePath, data, options = {}) => (
+            atomicWrite(filePath, data, options.tmpPath)
+        ),
+        writeUTF8: (filePath, data, options = {}) => (
+            atomicWrite(filePath, data, options.tmpPath)
+        ),
+    };
+}
+
+function createToolbarDocument() {
+    return {
+        createElement() {
+            let click;
+            return {
+                dataset: {},
+                children: [],
+                setAttribute() {},
+                appendChild(child) {
+                    this.children.push(child);
+                    return child;
+                },
+                addEventListener(type, handler) {
+                    if (type === 'click') click = handler;
+                },
+                click() {
+                    click?.();
+                },
+            };
+        },
+        createElementNS(_namespace, tagName) {
+            return this.createElement(tagName);
+        },
+    };
+}
+
+function createCanvasContext() {
+    const context = {};
+    for (const method of [
+        'arc',
+        'beginPath',
+        'clearRect',
+        'closePath',
+        'fill',
+        'fillText',
+        'lineTo',
+        'moveTo',
+        'restore',
+        'save',
+        'scale',
+        'setTransform',
+        'stroke',
+        'translate',
+    ]) {
+        context[method] = () => {};
+    }
+    return context;
+}
