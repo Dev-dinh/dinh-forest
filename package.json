@@ -36,9 +36,9 @@
     "build:ios-renderer": "node scripts/build-ios-renderer.mjs"
   },
   "devDependencies": {
-    "@napi-rs/canvas": "1.1.0",
+    "@napi-rs/canvas": "1.2.1",
     "esbuild": "^0.28.2",
-    "jsdom": "31.0.0",
+    "jsdom": "31.0.1",
     "linkedom": "0.18.15"
   },
   "dependencies": {
