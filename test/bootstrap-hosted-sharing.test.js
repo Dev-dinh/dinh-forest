@@ -22,8 +22,9 @@ let importSerial = 0;
 test('shares one hosted job through two real toolbar entries and finishes a closed tab in the background', async t => {
     const h = await createHarness(t);
     h.open(42);
-    h.open(44);
     const left = await h.shadow('tab-1');
+    await waitFor(() => h.runs.length === 1, 'the first attachment conversion to start');
+    h.open(44);
     const right = await h.shadow('tab-2');
     await h.waitForShared(left, right);
 
@@ -97,8 +98,9 @@ test('shares one hosted job through two real toolbar entries and finishes a clos
 test('shutdown aborts a shared hosted job once and removes its real bootstrap registrations', async t => {
     const h = await createHarness(t);
     h.open(42);
-    h.open(44);
     const left = await h.shadow('tab-1');
+    await waitFor(() => h.runs.length === 1, 'the first attachment conversion to start');
+    h.open(44);
     const right = await h.shadow('tab-2');
     await h.waitForShared(left, right);
     h.owner.Zotero_Tabs.close('tab-1');
