@@ -1,7 +1,14 @@
 .dinhtree-ai-drawer {
-    background: var(--cg-panel-bg, Canvas);
-    border-left: 1px solid var(--cg-border, #d4d4d8);
-    color: var(--cg-text, CanvasText);
+    --ai-bg: var(--cg-panel-bg, var(--reader-surface, #ffffff));
+    --ai-surface: var(--cg-bg, var(--reader-background, #f4f4f5));
+    --ai-text: var(--cg-text, var(--reader-text, #18181b));
+    --ai-muted: var(--cg-text-muted, var(--reader-muted, #52525b));
+    --ai-border: var(--cg-border, var(--reader-border, #d4d4d8));
+    --ai-border-subtle: var(--cg-border-subtle, var(--reader-border, #e4e4e7));
+    --ai-accent: var(--cg-accent, #2563eb);
+    background: var(--ai-bg);
+    border-left: 1px solid var(--ai-border);
+    color: var(--ai-text);
     display: flex;
     flex-direction: column;
     flex: 0 0 360px;
@@ -14,13 +21,25 @@
     z-index: 6;
 }
 
+@media (prefers-color-scheme: dark) {
+    .dinhtree-ai-drawer {
+        --ai-bg: var(--cg-panel-bg, var(--reader-surface, #18181b));
+        --ai-surface: var(--cg-bg, var(--reader-background, #27272a));
+        --ai-text: var(--cg-text, var(--reader-text, #f4f4f5));
+        --ai-muted: var(--cg-text-muted, var(--reader-muted, #a1a1aa));
+        --ai-border: var(--cg-border, var(--reader-border, #3f3f46));
+        --ai-border-subtle: var(--cg-border-subtle, var(--reader-border, #27272a));
+        --ai-accent: var(--cg-accent, #60a5fa);
+    }
+}
+
 .dinhtree-ai-drawer[hidden] {
     display: none;
 }
 
 .dinhtree-ai-header {
     align-items: center;
-    border-bottom: 1px solid var(--cg-border-subtle, #e4e4e7);
+    border-bottom: 1px solid var(--ai-border-subtle);
     display: flex;
     justify-content: space-between;
     padding: 8px 10px;
@@ -33,14 +52,15 @@
 }
 
 .dinhtree-ai-title {
+    color: var(--ai-text);
     font-size: 13px;
     font-weight: 600;
 }
 
 .dinhtree-ai-engine-badge {
-    background: color-mix(in srgb, var(--cg-accent, #2563eb) 14%, transparent);
+    background: color-mix(in srgb, var(--ai-accent) 16%, transparent);
     border-radius: 999px;
-    color: var(--cg-accent, #2563eb);
+    color: var(--ai-accent);
     font-size: 10.5px;
     font-weight: 600;
     padding: 2px 7px;
@@ -49,7 +69,7 @@
 .dinhtree-ai-close {
     background: transparent;
     border: none;
-    color: var(--cg-text-muted, #71717a);
+    color: var(--ai-muted);
     cursor: pointer;
     font-size: 16px;
     line-height: 1;
@@ -57,9 +77,9 @@
 }
 
 .dinhtree-ai-context {
-    background: var(--cg-bg, #fafafa);
-    border-bottom: 1px solid var(--cg-border-subtle, #e4e4e7);
-    color: var(--cg-text-muted, #71717a);
+    background: var(--ai-surface);
+    border-bottom: 1px solid var(--ai-border-subtle);
+    color: var(--ai-muted);
     font-size: 11px;
     overflow: hidden;
     padding: 5px 10px;
@@ -76,19 +96,20 @@
 
 .dinhtree-ai-preset-btn,
 .dinhtree-ai-action-btn {
-    background: var(--cg-bg, #f4f4f5);
-    border: 1px solid var(--cg-border, #d4d4d8);
+    background: var(--ai-surface);
+    border: 1px solid var(--ai-border);
     border-radius: 5px;
-    color: var(--cg-text, inherit);
+    color: var(--ai-text);
     cursor: pointer;
     font-size: 11px;
+    font-weight: 500;
     padding: 4px 8px;
 }
 
 .dinhtree-ai-preset-btn:hover:not(:disabled),
 .dinhtree-ai-action-btn:hover:not(:disabled) {
-    border-color: var(--cg-accent, #2563eb);
-    color: var(--cg-accent, #2563eb);
+    border-color: var(--ai-accent);
+    color: var(--ai-accent);
 }
 
 .dinhtree-ai-preset-btn:disabled,
@@ -98,7 +119,7 @@
 }
 
 .dinhtree-ai-export-row {
-    border-bottom: 1px solid var(--cg-border-subtle, #e4e4e7);
+    border-bottom: 1px solid var(--ai-border-subtle);
     display: flex;
     gap: 6px;
     padding: 4px 10px 8px;
@@ -116,6 +137,7 @@
 
 .dinhtree-ai-msg {
     border-radius: 7px;
+    color: var(--ai-text);
     line-height: 1.5;
     overflow-wrap: anywhere;
     padding: 8px 10px;
@@ -124,13 +146,13 @@
 
 .dinhtree-ai-msg.is-user {
     align-self: flex-end;
-    background: color-mix(in srgb, var(--cg-accent, #2563eb) 14%, transparent);
+    background: color-mix(in srgb, var(--ai-accent) 16%, transparent);
     max-width: 90%;
 }
 
 .dinhtree-ai-msg.is-assistant {
-    background: var(--cg-bg, #f4f4f5);
-    border: 1px solid var(--cg-border-subtle, #e4e4e7);
+    background: var(--ai-surface);
+    border: 1px solid var(--ai-border-subtle);
 }
 
 .dinhtree-ai-msg.is-error {
@@ -139,14 +161,14 @@
 }
 
 .dinhtree-ai-status {
-    color: var(--cg-text-muted, #71717a);
+    color: var(--ai-muted);
     font-size: 11px;
     min-height: 16px;
     padding: 2px 10px;
 }
 
 .dinhtree-ai-composer {
-    border-top: 1px solid var(--cg-border-subtle, #e4e4e7);
+    border-top: 1px solid var(--ai-border-subtle);
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -154,10 +176,10 @@
 }
 
 .dinhtree-ai-input {
-    background: var(--cg-bg, Field);
-    border: 1px solid var(--cg-border, #d4d4d8);
+    background: var(--ai-surface);
+    border: 1px solid var(--ai-border);
     border-radius: 5px;
-    color: var(--cg-text, FieldText);
+    color: var(--ai-text);
     font: inherit;
     padding: 6px 8px;
     resize: vertical;
@@ -170,7 +192,7 @@
 }
 
 .dinhtree-ai-send-btn {
-    background: var(--cg-accent, #2563eb);
+    background: var(--ai-accent);
     border: none;
     border-radius: 5px;
     color: #fff;
