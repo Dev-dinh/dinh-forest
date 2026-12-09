@@ -583,6 +583,50 @@ export function createZoteroObsidianExporter({
             });
             return { path: outPath };
         },
+        async saveReport({
+            ownerWindow,
+            title = 'Dinhtree Research Report',
+            markdown = '',
+            vaultPath = '',
+        } = {}) {
+            const requestedVault = String(vaultPath || '').trim();
+            const resolvedVault = requestedVault
+                ? await requireObsidianVault(requestedVault, ioUtils, pathUtils)
+                : await resolveVault({ ownerWindow });
+            if (!resolvedVault) return { status: 'cancelled' };
+            const { subdirectory, outputRoot } = resolveObsidianOutputRoot(
+                resolvedVault,
+                getSubdirectory(),
+                pathUtils.join
+            );
+            const reportsDir = pathUtils.join(outputRoot, '_Reports');
+            await ioUtils.makeDirectory(reportsDir, { createAncestors: true, ignoreExisting: true });
+            const safeStem = createMarkdownExportDirectoryName(title, 'Dinhtree Research Report');
+            const fileName = `${safeStem}.md`;
+            const outputPath = pathUtils.join(reportsDir, fileName);
+            const isoDate = now().toISOString().slice(0, 10);
+            const content = [
+                '---',
+                `title: ${JSON.stringify(String(title || 'Dinhtree Research Report'))}`,
+                'type: dinhtree-ai-report',
+                `generated: ${isoDate}`,
+                'tags:',
+                '  - dinhtree-report',
+                '---',
+                '',
+                String(markdown || '').trim(),
+                '',
+            ].join('\n');
+            await ioUtils.writeUTF8(outputPath, content, { tmpPath: outputPath + '.tmp' });
+            const relativePath = [subdirectory, '_Reports', fileName].filter(Boolean).join('/');
+            return {
+                status: 'exported',
+                path: outputPath,
+                vaultPath: resolvedVault,
+                relativePath,
+                fileName,
+            };
+        },
     };
 }
 

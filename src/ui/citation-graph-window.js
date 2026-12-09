@@ -31,6 +31,7 @@ import {
     suggestSubcollectionName,
 } from '../platform/zotero-collection-saver.js';
 import { appendRenderedMarkdown } from '../editor/rendered-markdown-dom.js';
+import { AIAgentDrawer } from './ai-agent-drawer.js';
 
 const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 const BUNDLED_CITATION_GRAPH_STYLES
@@ -59,6 +60,9 @@ export function createCitationGraphView({
     onExportLitMap = null,
     onExportCanvas = null,
     onOpenObsidianFile = null,
+    onSendToDinhBatch = null,
+    agentService = null,
+    researchTools = null,
     onGetCitationContexts = null,
     onOpenInObsidian = null,
     resolveObsidianPathForNode = null,
@@ -101,6 +105,9 @@ export function createCitationGraphView({
         onExportLitMap,
         onExportCanvas,
         onOpenObsidianFile,
+        onSendToDinhBatch,
+        agentService,
+        researchTools,
         onGetCitationContexts,
         onOpenInObsidian,
         resolveObsidianPathForNode,
@@ -146,6 +153,9 @@ class CitationGraphView {
         onExportLitMap,
         onExportCanvas,
         onOpenObsidianFile,
+        onSendToDinhBatch,
+        agentService,
+        researchTools,
         onGetCitationContexts,
         onOpenInObsidian,
         resolveObsidianPathForNode,
@@ -194,6 +204,9 @@ class CitationGraphView {
         this.onExportLitMap = onExportLitMap;
         this.onExportCanvas = onExportCanvas;
         this.onOpenObsidianFile = onOpenObsidianFile;
+        this.onSendToDinhBatch = onSendToDinhBatch;
+        this.agentService = agentService || null;
+        this.researchTools = researchTools || null;
         this.onGetCitationContexts = onGetCitationContexts;
         this.onOpenInObsidian = onOpenInObsidian;
         this.resolveObsidianPathForNode = resolveObsidianPathForNode;
@@ -534,6 +547,14 @@ class CitationGraphView {
             this.exportCanvasButton.dataset.action = 'export-canvas';
             actions.appendChild(this.exportCanvasButton);
         }
+        if (this.agentService) {
+            this.aiAgentButton = this.textButton(
+                'Ask AI',
+                'citation-graph-tool-button'
+            );
+            this.aiAgentButton.dataset.action = 'toggle-ai-drawer';
+            actions.appendChild(this.aiAgentButton);
+        }
         this.refreshButton = this.iconButton(
             'refresh',
             LUCIDE_ICONS.refreshCw,
@@ -637,7 +658,32 @@ class CitationGraphView {
         this.sideResizer.setAttribute('aria-label', this.message('sideReader.resize'));
         this.sideDrawer = this.element('aside', 'citation-graph-side-drawer');
         this.sideDrawer.hidden = true;
+        this.aiAgentDrawer = this.agentService
+            ? new AIAgentDrawer({
+                document: this.document,
+                agentService: this.agentService,
+                researchTools: this.researchTools,
+                onOpenObsidianFile: this.onOpenObsidianFile,
+                onError: this.onError,
+                getContext: () => {
+                    const seed = this.seedNode();
+                    const selected = this.selectedNode();
+                    return {
+                        itemID: seed?.itemID ?? selected?.itemID ?? null,
+                        libraryID: this.snapshot?.libraryID ?? 1,
+                        paperTitle: seed?.title || selected?.title || '',
+                        selectedNode: selected && selected !== seed ? selected : null,
+                        nodes: this.nodes,
+                        edges: this.edges,
+                        seeds: this.nodes.filter(n => n.isSeed),
+                    };
+                },
+            })
+            : null;
         this.content.append(this.canvasWrap, this.sideResizer, this.details, this.sideDrawer);
+        if (this.aiAgentDrawer) {
+            this.content.appendChild(this.aiAgentDrawer.root);
+        }
         shell.append(toolbar, this.subbar, this.content);
         this.mount.appendChild(shell);
         this.context = this.canvas.getContext?.('2d') || null;
@@ -686,6 +732,34 @@ class CitationGraphView {
             if (button.dataset.action === 'open-obsidian') {
                 const selected = this.selectedNode();
                 if (selected) void this.handleOpenInObsidian(selected);
+                return;
+            }
+            if (button.dataset.action === 'ask-agent-node') {
+                const selected = this.selectedNode();
+                if (selected && this.aiAgentDrawer) {
+                    this.aiAgentDrawer.open({
+                        prompt: `Trace how the active paper cites "${selected.title || selected.id}" (${selected.year || 'n.d.'}): explain the exact claim/method being cited and pinpoint where in the target paper it corresponds.`,
+                        autoRun: true,
+                    });
+                }
+                return;
+            }
+            if (button.dataset.action === 'send-dinh-batch') {
+                const selected = this.selectedNode();
+                if (selected && typeof this.onSendToDinhBatch === 'function') {
+                    button.disabled = true;
+                    void Promise.resolve(this.onSendToDinhBatch({ items: [selected] }))
+                        .then(res => {
+                            if (res?.ok) {
+                                this.statusMessage = `Queued in ${res.mode === 'dinh-batch' ? 'dinh-batch' : 'Zotero'} (${res.count})`;
+                                this.renderStatus();
+                            }
+                        })
+                        .catch(err => this.onError?.(err))
+                        .finally(() => {
+                            if (!this.destroyed && button.isConnected) button.disabled = false;
+                        });
+                }
                 return;
             }
             if (button.dataset.action === 'find-path') {
@@ -869,6 +943,12 @@ class CitationGraphView {
         if (this.exportCanvasButton) {
             this.listen(this.exportCanvasButton, 'click', () => {
                 void this.handleExportCanvas();
+            });
+        }
+        if (this.aiAgentButton) {
+            this.listen(this.aiAgentButton, 'click', () => {
+                this.aiAgentDrawer?.toggle?.();
+                this.scheduleDraw();
             });
         }
         this.listen(this.refsToggleBtn, 'click', () => {
@@ -1066,6 +1146,8 @@ class CitationGraphView {
         this.closeWorkspacesPopover();
         this.closeAddSeedPopover();
         this.hideExportToast();
+        this.aiAgentDrawer?.destroy?.();
+        this.aiAgentDrawer = null;
         if (this.frameID !== null) {
             this.cancelFrame(this.frameID);
             this.frameID = null;
@@ -2321,6 +2403,22 @@ class CitationGraphView {
             ftBtn.dataset.action = 'find-fulltext';
             ftBtn.disabled = isFinding;
             actionRow.appendChild(ftBtn);
+        }
+        if (this.aiAgentDrawer) {
+            const agentBtn = this.textButton(
+                'Ask Agent',
+                'citation-graph-tool-button'
+            );
+            agentBtn.dataset.action = 'ask-agent-node';
+            actionRow.appendChild(agentBtn);
+        }
+        if (lacksPDF && typeof this.onSendToDinhBatch === 'function') {
+            const batchBtn = this.textButton(
+                'Send to dinh-batch',
+                'citation-graph-fetcher-button'
+            );
+            batchBtn.dataset.action = 'send-dinh-batch';
+            actionRow.appendChild(batchBtn);
         }
         const canFetchBook = lacksPDF && typeof this.onFetchBook === 'function';
         if (canFetchBook && this.bookFetchers?.zlibrary) {

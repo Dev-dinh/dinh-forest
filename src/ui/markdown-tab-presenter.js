@@ -125,6 +125,9 @@ export class MarkdownTabPresenter {
         onClose,
         onReparse,
         onOpenCitationGraph,
+        agentService,
+        researchTools,
+        onOpenObsidianFile,
         onOpenSettings,
         onSaveSnapshot,
         onExportMarkdown,
@@ -202,6 +205,15 @@ export class MarkdownTabPresenter {
             }
             if (onOpenCitationGraph !== undefined) {
                 existing.model.onOpenCitationGraph = onOpenCitationGraph;
+            }
+            if (agentService !== undefined) {
+                existing.model.agentService = agentService;
+            }
+            if (researchTools !== undefined) {
+                existing.model.researchTools = researchTools;
+            }
+            if (onOpenObsidianFile !== undefined) {
+                existing.model.onOpenObsidianFile = onOpenObsidianFile;
             }
             if (onOpenSettings !== undefined) {
                 existing.model.onOpenSettings = onOpenSettings;
@@ -368,6 +380,9 @@ export class MarkdownTabPresenter {
             {
                 onReparse,
                 onOpenCitationGraph,
+                agentService,
+                researchTools,
+                onOpenObsidianFile,
                 onOpenSettings,
                 onSaveSnapshot,
                 onExportMarkdown,

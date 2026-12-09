@@ -17,14 +17,18 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const buildRoot = path.join(projectRoot, 'build');
 const packageRoot = path.join(buildRoot, 'package');
 const manifest = JSON.parse(await readFile(path.join(projectRoot, 'manifest.json'), 'utf8'));
+const aiAgentDrawerStyles = await readFile(
+    path.join(projectRoot, 'ui/ai-agent-drawer.css'),
+    'utf8'
+);
 const markdownStyles = await readFile(
     path.join(projectRoot, 'ui/markdown.css'),
     'utf8'
-);
+) + '\n' + aiAgentDrawerStyles;
 const citationGraphStyles = await readFile(
     path.join(projectRoot, 'ui/citation-graph.css'),
     'utf8'
-);
+) + '\n' + aiAgentDrawerStyles;
 const pdfjsPolyfillPlugin = pdfjsBuiltinPolyfillPlugin();
 const buildMode = process.env.MKTERO_BUILD === 'debug' ? 'debug' : 'release';
 const buildDefines = {

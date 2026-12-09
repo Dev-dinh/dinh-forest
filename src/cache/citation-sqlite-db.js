@@ -190,6 +190,20 @@ export class CitationDatabase {
         return this.#withOperation(() => this.#getPapersByIdentifiers(list));
     }
 
+    getCitationAnalysis(sourcePaper, targetPaper) {
+        const sourceID = typeof sourcePaper === 'string' ? sourcePaper : canonicalPaperID(sourcePaper);
+        const targetID = typeof targetPaper === 'string' ? targetPaper : canonicalPaperID(targetPaper);
+        if (!sourceID || !targetID) return Promise.resolve(null);
+        return this.#withOperation(() => this.#getCitationAnalysis(sourceID, targetID));
+    }
+
+    saveCitationAnalysis(sourcePaper, targetPaper, analysis) {
+        const sourceID = typeof sourcePaper === 'string' ? sourcePaper : canonicalPaperID(sourcePaper);
+        const targetID = typeof targetPaper === 'string' ? targetPaper : canonicalPaperID(targetPaper);
+        if (!sourceID || !targetID || !analysis) return Promise.resolve(null);
+        return this.#withOperation(() => this.#saveCitationAnalysis(sourceID, targetID, analysis));
+    }
+
     getStats() {
         return this.#withOperation(() => this.#getStats());
     }
@@ -302,10 +316,15 @@ export class CitationDatabase {
                 target_id TEXT NOT NULL,
                 providers_json TEXT NOT NULL DEFAULT '[]',
                 in_text_count INTEGER NOT NULL DEFAULT 0,
+                llm_analysis_json TEXT NOT NULL DEFAULT '',
                 updated_at INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (source_id, target_id)
             )
         `);
+        try {
+            await conn.execute('ALTER TABLE citation_edges ADD COLUMN llm_analysis_json TEXT NOT NULL DEFAULT ""');
+        }
+        catch {}
     }
 
     async #get(cacheKey) {
@@ -542,6 +561,64 @@ export class CitationDatabase {
             if (hit) result.set(node.id, hit);
         }
         return result;
+    }
+
+    async #getCitationAnalysis(sourceID, targetID) {
+        await this.#ensureReady();
+        if (this.conn) {
+            try {
+                const rows = await this.conn.execute(
+                    'SELECT llm_analysis_json FROM citation_edges WHERE source_id = :sourceID AND target_id = :targetID LIMIT 1',
+                    { sourceID, targetID }
+                );
+                const raw = rows?.length ? readCol(rows[0], 'llm_analysis_json') : '';
+                return raw ? JSON.parse(raw) : null;
+            }
+            catch {
+                return null;
+            }
+        }
+        const key = `${sourceID}\u0000${targetID}`;
+        return this.state.edges[key]?.llmAnalysis || null;
+    }
+
+    async #saveCitationAnalysis(sourceID, targetID, analysis) {
+        await this.#ensureReady();
+        const timestamp = this.now();
+        const payload = { ...analysis, savedAt: timestamp };
+        if (this.conn) {
+            const rows = await this.conn.execute(
+                'SELECT providers_json, in_text_count FROM citation_edges WHERE source_id = :sourceID AND target_id = :targetID LIMIT 1',
+                { sourceID, targetID }
+            );
+            const providersJSON = rows?.length ? (readCol(rows[0], 'providers_json') || '[]') : '[]';
+            const inTextCount = rows?.length ? (Number(readCol(rows[0], 'in_text_count')) || 0) : 0;
+            await this.conn.execute(
+                `INSERT OR REPLACE INTO citation_edges
+                 (source_id, target_id, providers_json, in_text_count, llm_analysis_json, updated_at)
+                 VALUES (:sourceID, :targetID, :providersJSON, :inTextCount, :llmAnalysisJSON, :updatedAt)`,
+                {
+                    sourceID,
+                    targetID,
+                    providersJSON,
+                    inTextCount,
+                    llmAnalysisJSON: JSON.stringify(payload),
+                    updatedAt: timestamp,
+                }
+            );
+            this.#notifyWrite();
+            return payload;
+        }
+        const key = `${sourceID}\u0000${targetID}`;
+        const prev = this.state.edges[key] || { sourceID, targetID, providers: [], inTextCount: 0 };
+        this.state.edges[key] = {
+            ...prev,
+            llmAnalysis: payload,
+            updatedAt: timestamp,
+        };
+        await this.#flushJSONIfNeeded();
+        this.#notifyWrite();
+        return payload;
     }
 
     async #getStats() {

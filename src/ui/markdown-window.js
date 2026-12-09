@@ -74,6 +74,7 @@ import { createZoteroNotesPanel } from './zotero-notes-panel.js';
 import { createReferencesPanel } from './references-panel.js';
 import { createSideReaderPanel } from './side-reader-panel.js';
 import { createBulkReferencesModal } from './bulk-references-modal.js';
+import { AIAgentDrawer } from './ai-agent-drawer.js';
 import {
     accessibleAnnotationText,
     annotationSynchronizationLabelKey,
@@ -623,6 +624,19 @@ class MarkdownTabView {
             },
         });
         this.elements.view?.appendChild?.(this.bulkReferencesModal.element);
+        this.aiAgentDrawer = new AIAgentDrawer({
+            document: this.document,
+            agentService: this.model?.agentService || null,
+            researchTools: this.model?.researchTools || null,
+            onOpenObsidianFile: payload => this.model?.onOpenObsidianFile?.(payload),
+            onError: error => this.zotero?.logError?.(error),
+            getContext: () => ({
+                itemID: this.model?.sourceItemID ?? this.model?.itemID ?? null,
+                paperTitle: this.model?.title || '',
+                selectionText: this.readCurrentReaderSelection?.() || '',
+            }),
+        });
+        this.elements.readingLayout?.appendChild?.(this.aiAgentDrawer.root);
         this.syncOutlineSegmentButtons();
         for (const name of Object.keys(SIDE_PANEL_CONFIG)) {
             this.setSidePanelWidth(name, this.sidePanels[name].width);
@@ -1193,6 +1207,8 @@ class MarkdownTabView {
         this.referencesPanel?.destroy?.();
         this.sideReaderPanel?.destroy();
         this.bulkReferencesModal?.destroy?.();
+        this.aiAgentDrawer?.destroy?.();
+        this.aiAgentDrawer = null;
         this.confirmationDialog.destroy();
         this.editor?.destroy();
         this.revokeAssetURLs();
@@ -2412,6 +2428,7 @@ class MarkdownTabView {
             correctionUndoButton,
             editorActions: documentActions.toolbar,
             readerResources: documentActions.readerResources,
+            aiAgentButton: documentActions.aiAgentButton,
             citationGraphButton: documentActions.citationGraphButton,
             githubRepos: documentActions.githubRepos,
             githubReposButton: documentActions.githubReposButton,
@@ -2990,10 +3007,25 @@ class MarkdownTabView {
                 size: 16,
             }
         ));
+        const aiAgentButton = this.createElement('button', {
+            id: 'dinhtree-ai-drawer-toggle',
+            class: 'markdown-citation-graph-toggle',
+            type: 'button',
+            'aria-label': 'Ask AI / Agent',
+            title: 'Ask AI / Agent',
+        });
+        aiAgentButton.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.sparkles || LUCIDE_ICONS.messageSquare || LUCIDE_ICONS.fileText,
+            {
+                className: 'markdown-citation-graph-icon',
+                size: 16,
+            }
+        ));
         const readerResources = this.createElement('div', {
             class: 'markdown-reader-resources',
         });
-        appendChildren(readerResources, githubRepos, citationGraphButton);
+        appendChildren(readerResources, githubRepos, aiAgentButton, citationGraphButton);
         // A divider between the view settings and the reading tools.
         const readerControlsDivider = this.createElement('span', {
             class: 'markdown-toolbar-divider',
@@ -3522,6 +3554,7 @@ class MarkdownTabView {
             saveSnapshot,
             saveSnapshotLabel,
             exportMarkdown,
+            aiAgentButton,
             exportMarkdownLabel,
             exportObsidian,
             exportObsidianLabel,
@@ -3912,6 +3945,13 @@ class MarkdownTabView {
         });
         this.listen(this.elements.citationGraphButton, 'click', () => {
             this.openCitationGraph();
+        });
+        this.listen(this.elements.aiAgentButton, 'click', () => {
+            if (this.aiAgentDrawer) {
+                this.aiAgentDrawer.agentService = this.model?.agentService || this.aiAgentDrawer.agentService;
+                this.aiAgentDrawer.researchTools = this.model?.researchTools || this.aiAgentDrawer.researchTools;
+                this.aiAgentDrawer.toggle();
+            }
         });
         this.listen(this.elements.sourcePeek, 'click', () => {
             if (!this.sourcePeekLocation) return;
@@ -6602,11 +6642,15 @@ class MarkdownTabView {
         this.elements.actionToggle.hidden = !documentActionsAvailable;
         this.elements.exportActions.hidden = !exportToolbarAvailable;
         this.elements.exportToggle.hidden = !exportToolbarAvailable;
+        const aiAgentAvailable = model.status === 'ready'
+            && Boolean(model.agentService);
+        this.elements.aiAgentButton.hidden = !aiAgentAvailable;
         this.elements.citationGraphButton.hidden = !citationGraphAvailable;
         this.elements.citationGraphButton.disabled = !citationGraphAvailable
             || Boolean(this.documentActionBusy);
         this.syncGitHubRepositories(model, citationGraphAvailable);
         this.elements.readerResources.hidden = this.elements.githubRepos.hidden
+            && this.elements.aiAgentButton.hidden
             && this.elements.citationGraphButton.hidden;
         this.elements.readerResources.classList.toggle(
             'has-document-actions',

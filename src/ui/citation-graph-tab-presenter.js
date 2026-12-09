@@ -38,6 +38,9 @@ export class CitationGraphTabPresenter {
         onExportLitMap = null,
         onExportCanvas = null,
         onOpenObsidianFile = null,
+        onSendToDinhBatch = null,
+        agentService = null,
+        researchTools = null,
         onGetCitationContexts = null,
         onOpenInObsidian = null,
         resolveObsidianPathForNode = null,
@@ -81,6 +84,9 @@ export class CitationGraphTabPresenter {
         this.onExportLitMap = typeof onExportLitMap === 'function' ? onExportLitMap : null;
         this.onExportCanvas = typeof onExportCanvas === 'function' ? onExportCanvas : null;
         this.onOpenObsidianFile = typeof onOpenObsidianFile === 'function' ? onOpenObsidianFile : null;
+        this.onSendToDinhBatch = typeof onSendToDinhBatch === 'function' ? onSendToDinhBatch : null;
+        this.agentService = agentService || null;
+        this.researchTools = researchTools || null;
         this.onGetCitationContexts = typeof onGetCitationContexts === 'function' ? onGetCitationContexts : null;
         this.onOpenInObsidian = typeof onOpenInObsidian === 'function' ? onOpenInObsidian : null;
         this.resolveObsidianPathForNode = typeof resolveObsidianPathForNode === 'function'
@@ -456,6 +462,11 @@ export class CitationGraphTabPresenter {
             onOpenObsidianFile: this.onOpenObsidianFile
                 ? payload => this.onOpenObsidianFile(payload)
                 : null,
+            onSendToDinhBatch: this.onSendToDinhBatch
+                ? payload => this.onSendToDinhBatch(payload)
+                : null,
+            agentService: this.agentService,
+            researchTools: this.researchTools,
             onGetCitationContexts: this.onGetCitationContexts
                 ? (node, activeSeeds) => this.onGetCitationContexts(node, activeSeeds, session)
                 : null,

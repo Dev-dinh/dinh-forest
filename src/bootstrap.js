@@ -85,6 +85,16 @@ import {
 import {
     TranslationRequestTracker,
 } from './ai/translation-request-tracker.js';
+import {
+    createDinhtreeResearchTools,
+    registerToolsWithDinhNB,
+    unregisterToolsFromDinhNB,
+} from './ai/research-agent-tools.js';
+import {
+    createResearchAgentService,
+    getDinhNbAgentApi,
+    sendItemsToDinhBatch,
+} from './ai/research-agent-service.js';
 import { MarkdownDocumentService } from './core/markdown-document-service.js';
 import { createZoteroMinerUImportIndex } from './cache/mineru-import-index.js';
 import { createImportedMinerUReadiness } from './cache/imported-mineru-readiness.js';
@@ -1705,6 +1715,12 @@ globalThis.shutdown = function shutdown() {
         runtime.citationMirrorTimer = null;
     }
     const citationDbClosed = runtime.citationDatabase?.close?.().catch?.(() => {});
+    if (runtime.dinhNbToolNames?.length) {
+        unregisterToolsFromDinhNB(getDinhNbAgentApi(Zotero), runtime.dinhNbToolNames);
+        runtime.dinhNbToolNames = null;
+    }
+    runtime.researchAgentService = null;
+    runtime.researchTools = null;
     runtime.citationDatabase = null;
     runtime.paperReferencesService?.clearCache?.();
     runtime.paperReferencesService = null;
@@ -1829,6 +1845,81 @@ async function openCitationGraph(itemID, { forceRefresh = false } = {}) {
         sourceItemID: itemID,
         forceRefresh,
     });
+}
+
+async function openObsidianFileByPath(payload) {
+    const filePath = payload?.path;
+    if (!filePath) return;
+    const uri = `obsidian://open?path=${encodeURIComponent(filePath)}`;
+    if (typeof Zotero.launchURL === 'function') {
+        Zotero.launchURL(uri);
+    }
+    else {
+        Zotero.getMainWindow?.()?.open?.(uri);
+    }
+}
+
+function ensureResearchAgentRuntime() {
+    if (!runtime.researchTools) {
+        runtime.researchTools = createDinhtreeResearchTools({
+            zotero: Zotero,
+            citationDatabase: runtime.citationDatabase,
+            obsidianExporter: runtime.obsidianExporter,
+            getVaultPath: () => getObsidianVaultPath(Zotero),
+            readSDTForItem: async targetItemID => {
+                const item = Zotero.Items?.get?.(targetItemID) || await Zotero.Items?.getAsync?.(targetItemID);
+                if (!item) return null;
+                const att = item.isPDFAttachment?.() ? item : await item.getBestAttachment?.();
+                const cached = (att?.id ? await readCachedSDTDocument(att.id).catch(() => null) : null)
+                    || (att?.id && runtime.extractor?.readCached ? await runtime.extractor.readCached(att.id).catch(() => null) : null);
+                if (!cached?.markdown) return null;
+                return {
+                    title: item.getDisplayTitle?.() || '',
+                    markdown: cached.markdown,
+                };
+            },
+            saveZoteroNote: async ({ itemID, title, markdown }) => {
+                const target = Zotero.Items?.get?.(itemID) || await Zotero.Items?.getAsync?.(itemID);
+                const parentID = target?.parentItemID || target?.id || itemID;
+                const note = new Zotero.Item('note');
+                note.libraryID = target?.libraryID ?? Zotero.Libraries.userLibraryID;
+                note.parentID = parentID;
+                const htmlBody = `<h2>${escapeHTMLText(title || 'Dinhtree AI Report')}</h2><pre style="white-space:pre-wrap;font-family:inherit;">${escapeHTMLText(markdown)}</pre>`;
+                note.setNote(htmlBody);
+                return note.saveTx();
+            },
+        });
+    }
+    if (!runtime.researchAgentService) {
+        const gateway = new AISDKGateway({
+            fetch: (...args) => fetch(...args),
+            createAbortController: createZoteroAbortController,
+        });
+        runtime.researchAgentService = createResearchAgentService({
+            zotero: Zotero,
+            tools: runtime.researchTools,
+            gateway,
+            getAISettings: () => getAISettings(Zotero),
+        });
+    }
+    if (!runtime.dinhNbToolNames?.length) {
+        const dinhNbApi = getDinhNbAgentApi(Zotero);
+        if (dinhNbApi) {
+            runtime.dinhNbToolNames = registerToolsWithDinhNB(dinhNbApi, runtime.researchTools);
+        }
+    }
+    return {
+        researchTools: runtime.researchTools,
+        agentService: runtime.researchAgentService,
+    };
+}
+
+function escapeHTMLText(value) {
+    return String(value || '')
+        .replace(/&/gu, '&amp;')
+        .replace(/</gu, '&lt;')
+        .replace(/>/gu, '&gt;')
+        .replace(/"/gu, '&quot;');
 }
 
 function normalizeCitationNodeTitle(value) {
@@ -2004,6 +2095,14 @@ async function openItemAsMarkdown(itemID, {
         onOpenCitationGraph: sourceItemID => (
             openCitationGraph(sourceItemID || itemID)
         ),
+        ...(() => {
+            const ra = ensureResearchAgentRuntime();
+            return {
+                agentService: ra.agentService,
+                researchTools: ra.researchTools,
+                onOpenObsidianFile: openObsidianFileByPath,
+            };
+        })(),
         onOpenSettings: () => openMinerUPreferences(Zotero),
         onSaveSnapshot: () => saveSnapshotForItem(itemID),
         onExportMarkdown: options => exportMarkdownForDocument(itemID, options),
@@ -6948,17 +7047,38 @@ function initializeCitationGraph(localization) {
                     vaultPath: savedVault,
                 });
             },
-            onOpenObsidianFile: async payload => {
-                const filePath = payload?.path;
-                if (!filePath) return;
-                const uri = `obsidian://open?path=${encodeURIComponent(filePath)}`;
-                if (typeof Zotero.launchURL === 'function') {
-                    Zotero.launchURL(uri);
-                }
-                else {
-                    Zotero.getMainWindow?.()?.open?.(uri);
-                }
-            },
+            onOpenObsidianFile: openObsidianFileByPath,
+            ...(() => {
+                const ra = ensureResearchAgentRuntime();
+                return {
+                    agentService: ra.agentService,
+                    researchTools: ra.researchTools,
+                };
+            })(),
+            onSendToDinhBatch: ({ items }) => sendItemsToDinhBatch({
+                zotero: Zotero,
+                items,
+                fallbackImport: async list => {
+                    const importService = runtime.referenceImportService;
+                    if (!importService?.importReference) return { count: 0 };
+                    let count = 0;
+                    for (const node of list) {
+                        try {
+                            await importService.importReference({
+                                doi: node?.doi || '',
+                                arxivID: node?.arxivID || '',
+                                isbn: node?.isbn || '',
+                                title: node?.title || '',
+                                authors: Array.isArray(node?.authors) ? node.authors : [],
+                                year: node?.year || 0,
+                            });
+                            count += 1;
+                        }
+                        catch {}
+                    }
+                    return { count };
+                },
+            }),
             onGetCitationContexts: async (targetNode, activeSeeds = []) => {
                 for (const seedNode of activeSeeds) {
                     if (!seedNode?.itemID) continue;

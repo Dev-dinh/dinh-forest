@@ -1,0 +1,191 @@
+.dinhtree-ai-drawer {
+    background: var(--cg-panel-bg, Canvas);
+    border-left: 1px solid var(--cg-border, #d4d4d8);
+    color: var(--cg-text, CanvasText);
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 360px;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    font-size: 12.5px;
+    max-width: 44vw;
+    min-height: 0;
+    min-width: 280px;
+    overflow: hidden;
+    z-index: 6;
+}
+
+.dinhtree-ai-drawer[hidden] {
+    display: none;
+}
+
+.dinhtree-ai-header {
+    align-items: center;
+    border-bottom: 1px solid var(--cg-border-subtle, #e4e4e7);
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 10px;
+}
+
+.dinhtree-ai-title-wrap {
+    align-items: center;
+    display: flex;
+    gap: 7px;
+}
+
+.dinhtree-ai-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.dinhtree-ai-engine-badge {
+    background: color-mix(in srgb, var(--cg-accent, #2563eb) 14%, transparent);
+    border-radius: 999px;
+    color: var(--cg-accent, #2563eb);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 7px;
+}
+
+.dinhtree-ai-close {
+    background: transparent;
+    border: none;
+    color: var(--cg-text-muted, #71717a);
+    cursor: pointer;
+    font-size: 16px;
+    line-height: 1;
+    padding: 2px 6px;
+}
+
+.dinhtree-ai-context {
+    background: var(--cg-bg, #fafafa);
+    border-bottom: 1px solid var(--cg-border-subtle, #e4e4e7);
+    color: var(--cg-text-muted, #71717a);
+    font-size: 11px;
+    overflow: hidden;
+    padding: 5px 10px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dinhtree-ai-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 8px 10px 4px;
+}
+
+.dinhtree-ai-preset-btn,
+.dinhtree-ai-action-btn {
+    background: var(--cg-bg, #f4f4f5);
+    border: 1px solid var(--cg-border, #d4d4d8);
+    border-radius: 5px;
+    color: var(--cg-text, inherit);
+    cursor: pointer;
+    font-size: 11px;
+    padding: 4px 8px;
+}
+
+.dinhtree-ai-preset-btn:hover:not(:disabled),
+.dinhtree-ai-action-btn:hover:not(:disabled) {
+    border-color: var(--cg-accent, #2563eb);
+    color: var(--cg-accent, #2563eb);
+}
+
+.dinhtree-ai-preset-btn:disabled,
+.dinhtree-ai-action-btn:disabled {
+    cursor: default;
+    opacity: 0.45;
+}
+
+.dinhtree-ai-export-row {
+    border-bottom: 1px solid var(--cg-border-subtle, #e4e4e7);
+    display: flex;
+    gap: 6px;
+    padding: 4px 10px 8px;
+}
+
+.dinhtree-ai-messages {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px;
+}
+
+.dinhtree-ai-msg {
+    border-radius: 7px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    padding: 8px 10px;
+    white-space: pre-wrap;
+}
+
+.dinhtree-ai-msg.is-user {
+    align-self: flex-end;
+    background: color-mix(in srgb, var(--cg-accent, #2563eb) 14%, transparent);
+    max-width: 90%;
+}
+
+.dinhtree-ai-msg.is-assistant {
+    background: var(--cg-bg, #f4f4f5);
+    border: 1px solid var(--cg-border-subtle, #e4e4e7);
+}
+
+.dinhtree-ai-msg.is-error {
+    border-color: #dc2626;
+    color: #dc2626;
+}
+
+.dinhtree-ai-status {
+    color: var(--cg-text-muted, #71717a);
+    font-size: 11px;
+    min-height: 16px;
+    padding: 2px 10px;
+}
+
+.dinhtree-ai-composer {
+    border-top: 1px solid var(--cg-border-subtle, #e4e4e7);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+}
+
+.dinhtree-ai-input {
+    background: var(--cg-bg, Field);
+    border: 1px solid var(--cg-border, #d4d4d8);
+    border-radius: 5px;
+    color: var(--cg-text, FieldText);
+    font: inherit;
+    padding: 6px 8px;
+    resize: vertical;
+}
+
+.dinhtree-ai-composer-actions {
+    display: flex;
+    gap: 6px;
+    justify-content: flex-end;
+}
+
+.dinhtree-ai-send-btn {
+    background: var(--cg-accent, #2563eb);
+    border: none;
+    border-radius: 5px;
+    color: #fff;
+    cursor: pointer;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 5px 12px;
+}
+
+.dinhtree-ai-stop-btn {
+    background: transparent;
+    border: 1px solid #dc2626;
+    border-radius: 5px;
+    color: #dc2626;
+    cursor: pointer;
+    font-size: 11.5px;
+    padding: 4px 10px;
+}
