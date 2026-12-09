@@ -122,11 +122,13 @@ export class CitationGraph {
                 if (!providerSupports(provider, focus)) continue;
                 const cacheKey = await this.createCacheKey(focus, {
                     providerID: provider.id,
-                    scopeIdentifiers: providerCacheScope(
-                        provider,
-                        papers,
-                        focus
-                    ),
+                    scopeIdentifiers: this.includeExternal
+                        ? []
+                        : providerCacheScope(
+                            provider,
+                            papers,
+                            focus
+                        ),
                 });
                 let cached = null;
                 try {
@@ -173,6 +175,7 @@ export class CitationGraph {
             warnings,
             status: refreshStates.length ? 'refreshing' : 'complete',
             progress,
+            servedFromDB: refreshStates.length === 0,
             now: this.now,
         });
         if (!refreshStates.length || !focus) {
@@ -266,7 +269,9 @@ export class CitationGraph {
             const { focus, provider, perSeedRecords } = task;
             const cacheKey = await this.createCacheKey(focus, {
                 providerID: provider.id,
-                scopeIdentifiers: providerCacheScope(provider, allPapers, focus),
+                scopeIdentifiers: this.includeExternal
+                    ? []
+                    : providerCacheScope(provider, allPapers, focus),
             }).catch(() => '');
             let cached = null;
             if (cacheKey) {
@@ -304,6 +309,7 @@ export class CitationGraph {
                 providerStats: { ...providerStats },
                 status,
                 progress: { ...progress },
+                servedFromDB: refreshQueue.length === 0,
                 fetchedAt: this.now(),
                 generatedAt: this.now(),
             };
@@ -508,15 +514,53 @@ export class CitationGraph {
 
     async #enrichExternalNodes(snapshot, { signal } = {}) {
         const nodes = Array.isArray(snapshot?.nodes) ? snapshot.nodes : [];
-        const needEnrich = nodes.filter(n => (
+        let needEnrich = nodes.filter(n => (
             n.external
             && (!n.abstract || n.citationCount === null || n.citationCount === undefined || !n.referencedWorks?.length)
         )).slice(0, ENRICH_BATCH_CAP);
         if (!needEnrich.length) return;
 
+        const applyWork = (node, work) => {
+            if (!node || !work) return;
+            if (work.abstract && (!node.abstract || work.abstract.length > node.abstract.length)) {
+                node.abstract = work.abstract;
+            }
+            if (work.venue && !node.venue) node.venue = work.venue;
+            if (work.pdfURL && !node.pdfURL) node.pdfURL = work.pdfURL;
+            if (work.openAlexID && !node.openAlexID) node.openAlexID = work.openAlexID;
+            if (Number.isSafeInteger(work.citationCount)
+                && (node.citationCount === null || node.citationCount === undefined || work.citationCount > node.citationCount)) {
+                node.citationCount = work.citationCount;
+            }
+            if (Array.isArray(work.referencedWorks) && work.referencedWorks.length && !node.referencedWorks?.length) {
+                node.referencedWorks = work.referencedWorks;
+            }
+        };
+
+        // Step 1: Hydrate external nodes from the permanent local Citation Database first (0 API calls).
+        if (typeof this.cache?.getPapersByIdentifiers === 'function') {
+            try {
+                const dbHits = await this.cache.getPapersByIdentifiers(needEnrich);
+                if (dbHits instanceof Map) {
+                    for (const n of needEnrich) {
+                        const hit = dbHits.get(n.id);
+                        if (hit) applyWork(n, hit);
+                    }
+                }
+            }
+            catch (error) {
+                if (signal?.aborted) throw error;
+            }
+            needEnrich = needEnrich.filter(n => (
+                !n.abstract || n.citationCount === null || n.citationCount === undefined || !n.referencedWorks?.length
+            ));
+            if (!needEnrich.length) return;
+        }
+
         const oaProvider = this.providers.find(p => p.id === 'openalex' || typeof p.client?.fetchWorksByIDs === 'function');
         const oaClient = oaProvider?.client;
         const oaKey = String(oaProvider?.getAPIKey?.() || '').trim();
+        const newlyEnriched = [];
         if (oaClient) {
             const byOA = new Map();
             const byDOI = new Map();
@@ -533,30 +577,22 @@ export class CitationGraph {
                     dois.push(n.doi);
                 }
             }
-            const applyWork = (node, work) => {
-                if (!node || !work) return;
-                if (work.abstract && (!node.abstract || work.abstract.length > node.abstract.length)) {
-                    node.abstract = work.abstract;
-                }
-                if (work.venue && !node.venue) node.venue = work.venue;
-                if (work.pdfURL && !node.pdfURL) node.pdfURL = work.pdfURL;
-                if (work.openAlexID && !node.openAlexID) node.openAlexID = work.openAlexID;
-                if (Number.isSafeInteger(work.citationCount)
-                    && (node.citationCount === null || node.citationCount === undefined || work.citationCount > node.citationCount)) {
-                    node.citationCount = work.citationCount;
-                }
-                if (Array.isArray(work.referencedWorks) && work.referencedWorks.length && !node.referencedWorks?.length) {
-                    node.referencedWorks = work.referencedWorks;
-                }
-            };
             try {
                 if (oaIDs.length && typeof oaClient.fetchWorksByIDs === 'function') {
                     const works = await oaClient.fetchWorksByIDs(oaIDs, { apiKey: oaKey, signal });
-                    for (const w of works) applyWork(byOA.get(normalizeOpenAlexID(w.openAlexID || w.paperID)), w);
+                    for (const w of works) {
+                        const target = byOA.get(normalizeOpenAlexID(w.openAlexID || w.paperID));
+                        applyWork(target, w);
+                        if (target) newlyEnriched.push(target);
+                    }
                 }
                 if (dois.length && typeof oaClient.fetchWorksByDOIs === 'function') {
                     const works = await oaClient.fetchWorksByDOIs(dois, { apiKey: oaKey, signal });
-                    for (const w of works) applyWork(byDOI.get(normalizeDOI(w.doi)), w);
+                    for (const w of works) {
+                        const target = byDOI.get(normalizeDOI(w.doi));
+                        applyWork(target, w);
+                        if (target) newlyEnriched.push(target);
+                    }
                 }
             }
             catch (error) {
@@ -585,17 +621,17 @@ export class CitationGraph {
                         || (p.arxivID && stillMissing.find(n => n.arxivID === normalizeArxivID(p.arxivID)))
                         || (p.paperID && stillMissing.find(n => n.paperID === p.paperID));
                     if (!target) continue;
-                    if (p.abstract && !target.abstract) target.abstract = p.abstract;
-                    if (p.venue && !target.venue) target.venue = p.venue;
-                    if (Number.isSafeInteger(p.citationCount) && (target.citationCount === null || p.citationCount > target.citationCount)) {
-                        target.citationCount = p.citationCount;
-                    }
-                    if (p.pdfURL && !target.pdfURL) target.pdfURL = p.pdfURL;
+                    applyWork(target, p);
+                    newlyEnriched.push(target);
                 }
             }
             catch (error) {
                 if (signal?.aborted) throw error;
             }
+        }
+
+        if (newlyEnriched.length && typeof this.cache?.upsertPapers === 'function') {
+            await this.cache.upsertPapers(newlyEnriched).catch(() => {});
         }
     }
 
@@ -894,9 +930,23 @@ export class CitationGraph {
                 if (effectiveSignal?.aborted) throw abortReason(effectiveSignal);
                 try {
                     await waitForPromise(
-                        this.cache.put(cacheKey, record),
+                        this.cache.put(cacheKey, record, {
+                            paperID: focus?.id || focus?.doi || '',
+                            providerID: provider.id,
+                        }),
                         effectiveSignal
                     );
+                    if (typeof this.cache.upsertPapersAndEdges === 'function') {
+                        await waitForPromise(
+                            this.cache.upsertPapersAndEdges({
+                                focus,
+                                references: record.references,
+                                citations: record.citations,
+                                providerID: provider.id,
+                            }),
+                            effectiveSignal
+                        );
+                    }
                 }
                 catch (error) {
                     if (signal?.aborted) throw abortReason(signal, error);
@@ -978,6 +1028,7 @@ function createSnapshot({
     warnings,
     status,
     progress,
+    servedFromDB = false,
     now,
 }) {
     const records = new Map();
@@ -1002,6 +1053,7 @@ function createSnapshot({
         ...graph,
         ...(focus?.id ? { seedNodeIDs: [focus.id] } : {}),
         ...(Object.keys(resolvedStats).length ? { providerStats: resolvedStats } : {}),
+        ...(servedFromDB ? { servedFromDB: true } : {}),
         status,
         progress: { ...progress },
         fetchedAt: fetchedTimes.length ? Math.max(...fetchedTimes) : null,

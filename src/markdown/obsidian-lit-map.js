@@ -77,6 +77,18 @@ export function createObsidianLitMapMarkdown({
         '',
     ];
 
+    const topSingle = nodeList
+        .filter(n => !n.isSeed && !n.overlapKind)
+        .sort((a, b) => (
+            ((b.local !== false && !b.external) ? 1 : 0) - ((a.local !== false && !a.external) ? 1 : 0)
+            || (Number(b.inTextCount) || 0) - (Number(a.inTextCount) || 0)
+            || (Number(b.citationCount) || 0) - (Number(a.citationCount) || 0)
+        ))
+        .slice(0, 20);
+    const overlapNodes = [...bridges, ...sharedRefs, ...sharedCitedBy];
+    const isSingleSeedOnly = seedList.length <= 1 && !overlapNodes.length;
+    const mermaidCandidates = isSingleSeedOnly ? topSingle.slice(0, 14) : overlapNodes;
+
     lines.push('## Seed Papers', '');
     if (seedList.length) {
         for (const seed of seedList) {
@@ -88,7 +100,7 @@ export function createObsidianLitMapMarkdown({
     }
     lines.push('');
 
-    const mermaidBlock = buildMermaidLitMap(seedList, [...bridges, ...sharedRefs, ...sharedCitedBy], edgeList);
+    const mermaidBlock = buildMermaidLitMap(seedList, mermaidCandidates, edgeList);
     if (mermaidBlock.length) {
         lines.push('## Synthesis Network', '', '```mermaid', ...mermaidBlock, '```', '');
     }
@@ -102,37 +114,33 @@ export function createObsidianLitMapMarkdown({
         lines.push('');
     }
 
-    lines.push(`## Foundational Canon — Shared References (${sharedRefs.length})`, '');
-    if (sharedRefs.length) {
-        for (const node of sharedRefs) {
-            lines.push(`- [ ] ${formatPaperBullet(node, exportedPaperFolders)}`);
+    if (!isSingleSeedOnly || sharedRefs.length) {
+        lines.push(`## Foundational Canon — Shared References (${sharedRefs.length})`, '');
+        if (sharedRefs.length) {
+            for (const node of sharedRefs) {
+                lines.push(`- [ ] ${formatPaperBullet(node, exportedPaperFolders)}`);
+            }
         }
+        else {
+            lines.push('- _No shared foundational references across seeds._');
+        }
+        lines.push('');
     }
-    else {
-        lines.push('- _No shared foundational references across seeds._');
-    }
-    lines.push('');
 
-    lines.push(`## Frontier Synthesis — Shared Cited-By (${sharedCitedBy.length})`, '');
-    if (sharedCitedBy.length) {
-        for (const node of sharedCitedBy) {
-            lines.push(`- [ ] ${formatPaperBullet(node, exportedPaperFolders)}`);
+    if (!isSingleSeedOnly || sharedCitedBy.length) {
+        lines.push(`## Frontier Synthesis — Shared Cited-By (${sharedCitedBy.length})`, '');
+        if (sharedCitedBy.length) {
+            for (const node of sharedCitedBy) {
+                lines.push(`- [ ] ${formatPaperBullet(node, exportedPaperFolders)}`);
+            }
         }
+        else {
+            lines.push('- _No shared citing works across seeds yet._');
+        }
+        lines.push('');
     }
-    else {
-        lines.push('- _No shared citing works across seeds yet._');
-    }
-    lines.push('');
 
     lines.push('## Key Single-Seed References (Top In-Library & High Impact)', '');
-    const topSingle = nodeList
-        .filter(n => !n.isSeed && !n.overlapKind)
-        .sort((a, b) => (
-            ((b.local !== false && !b.external) ? 1 : 0) - ((a.local !== false && !a.external) ? 1 : 0)
-            || (Number(b.inTextCount) || 0) - (Number(a.inTextCount) || 0)
-            || (Number(b.citationCount) || 0) - (Number(a.citationCount) || 0)
-        ))
-        .slice(0, 20);
     if (topSingle.length) {
         for (const node of topSingle) {
             lines.push(`- ${formatPaperBullet(node, exportedPaperFolders)}`);

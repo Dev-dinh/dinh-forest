@@ -401,6 +401,9 @@ function createObsidianFrontmatter(metadata) {
     if (Array.isArray(metadata.collections) && metadata.collections.length) {
         lines.push(yamlList('collections', metadata.collections));
     }
+    if (Array.isArray(metadata.cssclasses) && metadata.cssclasses.length) {
+        lines.push(yamlList('cssclasses', metadata.cssclasses));
+    }
     if (Number(metadata.citationCount) > 0) lines.push(`citation_count: ${Number(metadata.citationCount)}`);
     if (Number(metadata.referenceCount) > 0) lines.push(`reference_count: ${Number(metadata.referenceCount)}`);
     if (Number(metadata.inLibraryRefs) > 0) lines.push(`in_library_refs: ${Number(metadata.inLibraryRefs)}`);

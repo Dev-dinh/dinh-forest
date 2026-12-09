@@ -35,7 +35,12 @@ import {
     createObsidianCollectionsIndex,
     createObsidianDinhtreeBase,
     enrichMarkdownForObsidian,
+    normalizeReaderMarkdownForObsidian,
 } from '../markdown/obsidian-markdown-enricher.js';
+import {
+    createObsidianReaderCSS,
+    OBSIDIAN_READER_SNIPPET_NAME,
+} from '../markdown/obsidian-reader-css.js';
 import { translateEnglish } from '../i18n/localization.js';
 
 const INDEX_VERSION = 1;
@@ -218,8 +223,11 @@ export function createZoteroObsidianExporter({
                         annotations,
                         localMatches: localMatches instanceof Map ? localMatches : new Map(),
                         vaultPaperFolders,
+                        pdfUri: noteMetadata.pdfUri,
                     })
-                    : separated;
+                    : normalizeReaderMarkdownForObsidian(separated, {
+                        pdfUri: noteMetadata.pdfUri,
+                    });
                 const fileStem = createObsidianVersionFileStem(
                     directoryName,
                     version.language
@@ -312,6 +320,7 @@ export function createZoteroObsidianExporter({
                         ...noteMetadata,
                         view: version.language,
                         ...(hasBundleData && !noteMetadata.readingStatus ? { readingStatus: 'unread' } : {}),
+                        ...(hasBundleData ? { cssclasses: ['dinhtree-paper'] } : {}),
                     };
                     await ioUtils.writeUTF8(
                         version.outputPath,
@@ -378,6 +387,11 @@ export function createZoteroObsidianExporter({
                         ioUtils,
                         pathUtils,
                         exportedAt: now(),
+                    });
+                    await ensureObsidianReaderSnippet({
+                        vaultPath: resolvedVault,
+                        ioUtils,
+                        pathUtils,
                     });
                 }
             }
@@ -456,9 +470,12 @@ export function createZoteroObsidianExporter({
             await ioUtils.writeUTF8(outputPath, JSON.stringify(canvas, null, 2), {
                 tmpPath: outputPath + '.tmp',
             });
+            const relativePath = [subdirectory, '_LitMaps', fileName].filter(Boolean).join('/');
             return {
                 status: 'exported',
                 path: outputPath,
+                vaultPath: resolvedVault,
+                relativePath,
                 fileName,
             };
         },
@@ -519,7 +536,7 @@ export function createZoteroObsidianExporter({
                 )
                 : await resolveVault({ ownerWindow });
             if (!resolvedVault) return { status: 'cancelled' };
-            const { outputRoot } = resolveObsidianOutputRoot(
+            const { subdirectory, outputRoot } = resolveObsidianOutputRoot(
                 resolvedVault,
                 getSubdirectory(),
                 pathUtils.join
@@ -527,23 +544,7 @@ export function createZoteroObsidianExporter({
             const litMapsDir = pathUtils.join(outputRoot, '_LitMaps');
             await ioUtils.makeDirectory(litMapsDir, { createAncestors: true, ignoreExisting: true });
 
-            const exportedPaperFolders = new Map();
-            try {
-                const children = typeof ioUtils.getChildren === 'function'
-                    ? await ioUtils.getChildren(outputRoot)
-                    : [];
-                for (const childPath of Array.isArray(children) ? children : []) {
-                    const folderName = pathUtils.filename ? pathUtils.filename(childPath) : String(childPath).split(/[\\/]/u).pop();
-                    if (!folderName || folderName.startsWith('_') || folderName.startsWith('.')) continue;
-                    const afterParen = folderName.replace(/^[^_]*_\s*/u, '');
-                    const key = normalizeForFolderMatch(afterParen);
-                    if (key.length >= 10 && !exportedPaperFolders.has(key)) {
-                        exportedPaperFolders.set(key, folderName);
-                    }
-                }
-            }
-            catch {}
-
+            const exportedPaperFolders = await listExportedVaultFolders(outputRoot, ioUtils, pathUtils);
             const fileName = createObsidianLitMapFileName(seeds);
             const outputPath = pathUtils.join(litMapsDir, fileName);
             const markdown = createObsidianLitMapMarkdown({
@@ -556,11 +557,31 @@ export function createZoteroObsidianExporter({
             await ioUtils.writeUTF8(outputPath, markdown, {
                 tmpPath: outputPath + '.tmp',
             });
+            const relativePath = [subdirectory, '_LitMaps', fileName].filter(Boolean).join('/');
             return {
                 status: 'exported',
                 path: outputPath,
+                vaultPath: resolvedVault,
+                relativePath,
                 fileName,
             };
+        },
+        async syncCitationDBSnapshot({ vaultPath = '', snapshot } = {}) {
+            if (!snapshot || typeof snapshot !== 'object') return null;
+            const saved = String(vaultPath || getVaultPath() || '').trim();
+            if (!saved || !await isObsidianVault(saved, ioUtils, pathUtils)) return null;
+            const { outputRoot } = resolveObsidianOutputRoot(
+                saved,
+                getSubdirectory(),
+                pathUtils.join
+            );
+            const dbDir = pathUtils.join(outputRoot, '_db');
+            await ioUtils.makeDirectory(dbDir, { createAncestors: true, ignoreExisting: true });
+            const outPath = pathUtils.join(dbDir, 'citations-snapshot.json');
+            await ioUtils.writeUTF8(outPath, JSON.stringify(snapshot, null, 2), {
+                tmpPath: outPath + '.tmp',
+            });
+            return { path: outPath };
         },
     };
 }
@@ -914,6 +935,51 @@ async function syncVaultCollectionAndBaseIndexes({
         if (!await ioUtils.exists(basePath)) {
             await ioUtils.writeUTF8(basePath, createObsidianDinhtreeBase(), {
                 tmpPath: basePath + '.tmp',
+            });
+        }
+    }
+    catch {}
+}
+
+async function ensureObsidianReaderSnippet({
+    vaultPath,
+    ioUtils,
+    pathUtils,
+}) {
+    try {
+        const obsidianDir = pathUtils.join(vaultPath, '.obsidian');
+        if (!await ioUtils.exists(obsidianDir)) return;
+        const snippetsDir = pathUtils.join(obsidianDir, 'snippets');
+        await ioUtils.makeDirectory(snippetsDir, { createAncestors: true, ignoreExisting: true });
+        const cssPath = pathUtils.join(snippetsDir, `${OBSIDIAN_READER_SNIPPET_NAME}.css`);
+        await ioUtils.writeUTF8(cssPath, createObsidianReaderCSS(), {
+            tmpPath: cssPath + '.tmp',
+        });
+        const appearancePath = pathUtils.join(obsidianDir, 'appearance.json');
+        let appearance = {};
+        if (await ioUtils.exists(appearancePath)) {
+            try {
+                const raw = await ioUtils.readUTF8(appearancePath);
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                    appearance = parsed;
+                }
+            }
+            catch {
+                return;
+            }
+        }
+        const enabled = Array.isArray(appearance.enabledCssSnippets)
+            ? [...appearance.enabledCssSnippets]
+            : [];
+        if (!enabled.includes(OBSIDIAN_READER_SNIPPET_NAME)) {
+            enabled.push(OBSIDIAN_READER_SNIPPET_NAME);
+            appearance = {
+                ...appearance,
+                enabledCssSnippets: enabled,
+            };
+            await ioUtils.writeUTF8(appearancePath, JSON.stringify(appearance, null, 2), {
+                tmpPath: appearancePath + '.tmp',
             });
         }
     }

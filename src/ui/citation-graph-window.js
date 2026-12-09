@@ -58,6 +58,7 @@ export function createCitationGraphView({
     onFetchBook = null,
     onExportLitMap = null,
     onExportCanvas = null,
+    onOpenObsidianFile = null,
     onGetCitationContexts = null,
     onOpenInObsidian = null,
     resolveObsidianPathForNode = null,
@@ -99,6 +100,7 @@ export function createCitationGraphView({
         onFetchBook,
         onExportLitMap,
         onExportCanvas,
+        onOpenObsidianFile,
         onGetCitationContexts,
         onOpenInObsidian,
         resolveObsidianPathForNode,
@@ -143,6 +145,7 @@ class CitationGraphView {
         onFetchBook,
         onExportLitMap,
         onExportCanvas,
+        onOpenObsidianFile,
         onGetCitationContexts,
         onOpenInObsidian,
         resolveObsidianPathForNode,
@@ -190,6 +193,7 @@ class CitationGraphView {
         this.onFetchBook = onFetchBook;
         this.onExportLitMap = onExportLitMap;
         this.onExportCanvas = onExportCanvas;
+        this.onOpenObsidianFile = onOpenObsidianFile;
         this.onGetCitationContexts = onGetCitationContexts;
         this.onOpenInObsidian = onOpenInObsidian;
         this.resolveObsidianPathForNode = resolveObsidianPathForNode;
@@ -607,8 +611,11 @@ class CitationGraphView {
             this.emptyState,
             this.legend,
             this.status,
+            this.toastBanner = this.element('div', 'citation-graph-toast'),
             this.hoverDetails
         );
+        this.toastBanner.hidden = true;
+        this._toastTimer = null;
         this.resetLayoutButton.hidden = true;
         this.resetLayoutButton.dataset.action = 'reset-layout';
 
@@ -1058,6 +1065,7 @@ class CitationGraphView {
         this.closeSaveWorkspacePopover();
         this.closeWorkspacesPopover();
         this.closeAddSeedPopover();
+        this.hideExportToast();
         if (this.frameID !== null) {
             this.cancelFrame(this.frameID);
             this.frameID = null;
@@ -2052,6 +2060,9 @@ class CitationGraphView {
         }
         else if (this.nodes.length && !this.edges.length) {
             messages.push(this.message('graph.noEdges'));
+        }
+        else if (status === 'complete' && (this.snapshot?.servedFromDB || this.snapshot?.cachedWorkspaceAt) && this.nodes.length) {
+            messages.push(this.message('graph.dbServed', { count: this.nodes.length }));
         }
         this.appendWarningStatus(messages, warnings);
         this.status.textContent = messages.join(' · ');
@@ -3122,6 +3133,7 @@ class CitationGraphView {
             });
             if (res?.status === 'exported') {
                 this.statusMessage = this.message('graph.litMapExported');
+                this.showExportToast(this.message('graph.litMapExported'), res);
                 this.renderStatus();
             }
         }
@@ -3149,6 +3161,7 @@ class CitationGraphView {
             });
             if (res?.status === 'exported') {
                 this.statusMessage = this.message('graph.canvasExported');
+                this.showExportToast(this.message('graph.canvasExported'), res);
                 this.renderStatus();
             }
         }
@@ -3159,6 +3172,44 @@ class CitationGraphView {
         }
         finally {
             if (this.exportCanvasButton) this.exportCanvasButton.disabled = false;
+        }
+    }
+
+    showExportToast(message, exportResult = null) {
+        if (!this.toastBanner) return;
+        this.hideExportToast();
+        this.toastBanner.replaceChildren();
+        const text = this.element('span', 'citation-graph-toast-text');
+        text.textContent = message;
+        this.toastBanner.appendChild(text);
+        if (exportResult?.path && typeof this.onOpenObsidianFile === 'function') {
+            const btn = this.textButton(
+                this.message('graph.openInObsidian'),
+                'citation-graph-toast-btn'
+            );
+            btn.addEventListener('click', () => {
+                void Promise.resolve(this.onOpenObsidianFile(exportResult)).catch(err => this.onError?.(err));
+            });
+            this.toastBanner.appendChild(btn);
+        }
+        const closeBtn = this.textButton('×', 'citation-graph-toast-close');
+        closeBtn.setAttribute('aria-label', 'Close');
+        closeBtn.addEventListener('click', () => this.hideExportToast());
+        this.toastBanner.appendChild(closeBtn);
+        this.toastBanner.hidden = false;
+        const setTimer = this.ownerWindow?.setTimeout || setTimeout;
+        this._toastTimer = setTimer(() => this.hideExportToast(), 8_000);
+    }
+
+    hideExportToast() {
+        if (this._toastTimer) {
+            const clearTimer = this.ownerWindow?.clearTimeout || clearTimeout;
+            try { clearTimer(this._toastTimer); } catch {}
+            this._toastTimer = null;
+        }
+        if (this.toastBanner) {
+            this.toastBanner.hidden = true;
+            this.toastBanner.replaceChildren();
         }
     }
 

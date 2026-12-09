@@ -37,6 +37,7 @@ export class CitationGraphTabPresenter {
         onFetchBook = null,
         onExportLitMap = null,
         onExportCanvas = null,
+        onOpenObsidianFile = null,
         onGetCitationContexts = null,
         onOpenInObsidian = null,
         resolveObsidianPathForNode = null,
@@ -79,6 +80,7 @@ export class CitationGraphTabPresenter {
         this.onFetchBook = typeof onFetchBook === 'function' ? onFetchBook : null;
         this.onExportLitMap = typeof onExportLitMap === 'function' ? onExportLitMap : null;
         this.onExportCanvas = typeof onExportCanvas === 'function' ? onExportCanvas : null;
+        this.onOpenObsidianFile = typeof onOpenObsidianFile === 'function' ? onOpenObsidianFile : null;
         this.onGetCitationContexts = typeof onGetCitationContexts === 'function' ? onGetCitationContexts : null;
         this.onOpenInObsidian = typeof onOpenInObsidian === 'function' ? onOpenInObsidian : null;
         this.resolveObsidianPathForNode = typeof resolveObsidianPathForNode === 'function'
@@ -450,6 +452,9 @@ export class CitationGraphTabPresenter {
                 : null,
             onExportCanvas: this.onExportCanvas
                 ? payload => this.onExportCanvas({ ...payload, ownerWindow: session.poppedWindow || session.owner })
+                : null,
+            onOpenObsidianFile: this.onOpenObsidianFile
+                ? payload => this.onOpenObsidianFile(payload)
                 : null,
             onGetCitationContexts: this.onGetCitationContexts
                 ? (node, activeSeeds) => this.onGetCitationContexts(node, activeSeeds, session)

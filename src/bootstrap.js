@@ -30,6 +30,9 @@ import {
     createZoteroCitationGraphCache,
 } from './cache/citation-graph-cache.js';
 import {
+    createZoteroCitationDatabase,
+} from './cache/citation-sqlite-db.js';
+import {
     createZoteroPaperReferencesCache,
 } from './cache/paper-references-cache.js';
 import { observeLocalCacheCleared, publishCacheCleanupStatus,
@@ -1697,6 +1700,12 @@ globalThis.shutdown = function shutdown() {
     runtime.citationCache = null;
     runtime.referenceLibrary = null;
     runtime.referenceImportService = null;
+    if (runtime.citationMirrorTimer) {
+        try { clearTimeout(runtime.citationMirrorTimer); } catch {}
+        runtime.citationMirrorTimer = null;
+    }
+    const citationDbClosed = runtime.citationDatabase?.close?.().catch?.(() => {});
+    runtime.citationDatabase = null;
     runtime.paperReferencesService?.clearCache?.();
     runtime.paperReferencesService = null;
     runtime.paperReferencesCache = null;
@@ -1771,6 +1780,7 @@ globalThis.shutdown = function shutdown() {
         revisionSessionsDestroyed,
         cacheLifecycleDisposed,
         sharedConversionStopped,
+        citationDbClosed,
     ]);
 };
 
@@ -6673,6 +6683,34 @@ function initializeCitationGraph(localization) {
             ioUtils: IOUtils,
             pathUtils: PathUtils,
         });
+        const scheduleVaultCitationDBMirror = () => {
+            if (runtime.citationMirrorTimer) {
+                try { clearTimeout(runtime.citationMirrorTimer); } catch {}
+            }
+            runtime.citationMirrorTimer = setTimeout(async () => {
+                runtime.citationMirrorTimer = null;
+                try {
+                    const vaultPath = getObsidianVaultPath(Zotero);
+                    if (!vaultPath || !runtime.obsidianExporter?.syncCitationDBSnapshot || !runtime.citationDatabase) {
+                        return;
+                    }
+                    const snapshot = await runtime.citationDatabase.buildVaultSnapshot();
+                    await runtime.obsidianExporter.syncCitationDBSnapshot({
+                        vaultPath,
+                        snapshot,
+                    });
+                }
+                catch {}
+            }, 2_500);
+        };
+        const citationDatabase = createZoteroCitationDatabase({
+            zotero: Zotero,
+            ioUtils: IOUtils,
+            pathUtils: PathUtils,
+            legacyCache: citationCache,
+            onAfterWrite: scheduleVaultCitationDBMirror,
+        });
+        runtime.citationDatabase = citationDatabase;
         const citationLibrary = createZoteroCitationLibrary(Zotero, {
             hasMarkdownForItem: item => {
                 const index = runtime.markdownReadinessIndex;
@@ -6793,7 +6831,7 @@ function initializeCitationGraph(localization) {
                 }),
                 getAPIKey: () => getCitationProviderSettings(Zotero).scopusApiKey,
             }],
-            cache: citationCache,
+            cache: citationDatabase,
             createCacheKey: createCitationCacheKey,
             onCacheError: error => logMkteroError(error),
         });
@@ -6909,6 +6947,17 @@ function initializeCitationGraph(localization) {
                     edges,
                     vaultPath: savedVault,
                 });
+            },
+            onOpenObsidianFile: async payload => {
+                const filePath = payload?.path;
+                if (!filePath) return;
+                const uri = `obsidian://open?path=${encodeURIComponent(filePath)}`;
+                if (typeof Zotero.launchURL === 'function') {
+                    Zotero.launchURL(uri);
+                }
+                else {
+                    Zotero.getMainWindow?.()?.open?.(uri);
+                }
             },
             onGetCitationContexts: async (targetNode, activeSeeds = []) => {
                 for (const seedNode of activeSeeds) {

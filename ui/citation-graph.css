@@ -810,6 +810,54 @@ select:focus-visible {
     z-index: 2;
 }
 
+.citation-graph-toast {
+    align-items: center;
+    background: var(--cg-hover-bg);
+    border: 1px solid var(--cg-border);
+    border-radius: 7px;
+    bottom: 42px;
+    box-shadow: var(--cg-shadow-lg);
+    color: var(--cg-text);
+    display: flex;
+    font-size: 12px;
+    gap: 8px;
+    max-width: min(420px, calc(100% - 24px));
+    padding: 7px 11px;
+    position: absolute;
+    right: 10px;
+    z-index: 5;
+}
+
+.citation-graph-toast[hidden] {
+    display: none;
+}
+
+.citation-graph-toast-btn {
+    background: var(--cg-accent);
+    border: none;
+    border-radius: 4px;
+    color: #fff;
+    cursor: pointer;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 8px;
+    white-space: nowrap;
+}
+
+.citation-graph-toast-btn:hover {
+    opacity: 0.9;
+}
+
+.citation-graph-toast-close {
+    background: transparent;
+    border: none;
+    color: var(--cg-text-muted);
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1;
+    padding: 0 2px;
+}
+
 .citation-graph-status:empty {
     display: none;
 }

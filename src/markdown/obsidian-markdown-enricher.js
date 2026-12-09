@@ -6,11 +6,218 @@ import { normalizeForFolderMatch } from './obsidian-lit-map.js';
 import { createObsidianDocumentMetadata, createObsidianNote } from './obsidian-note.js';
 
 const MAX_SNIPPET_TITLE = 90;
+const SDT_COMMENT_LINE_RX = /^<!--\s*sdt:\s*(sdt-[A-Za-z0-9_.-]+)\s*-->$/u;
+const INLINE_SDT_COMMENT_RX = /\s*<!--\s*sdt:\s*(sdt-[A-Za-z0-9_.-]+)\s*-->\s*$/u;
+const ZOTERO_PAGE_COMMENT_RX = /^<!--\s*zotero-page:\s*(.+?)\s*-->$/u;
+const BLOCK_ID_SUFFIX_RX = /^(.*?)\s+\^([A-Za-z0-9_-]+)\s*$/u;
+const STANDALONE_BLOCK_ID_RX = /^\^([A-Za-z0-9_-]+)$/u;
+
+/**
+ * Converts Dinhtree's internal reader Markdown (`<!-- sdt: ... -->`, `[x](#sdt-...)`,
+ * `<!-- zotero-page: N -->`, simple HTML `<table>`) into Obsidian-native wikilinks,
+ * valid Obsidian block IDs, clickable Zotero page links, and GFM Markdown tables.
+ */
+export function normalizeReaderMarkdownForObsidian(markdown, { pdfUri = '' } = {}) {
+    const raw = typeof markdown === 'string' ? markdown : '';
+    if (!raw.trim()) return raw;
+
+    const inputLines = raw.replace(/\r\n?/gu, '\n').split('\n');
+    const output = [];
+    const validBlockIDs = new Set();
+    const aliasMap = new Map();
+    const pendingSdtIDs = [];
+    let inFence = false;
+
+    const recordPendingAlias = canonical => {
+        validBlockIDs.add(canonical);
+        for (const id of pendingSdtIDs) {
+            aliasMap.set(id, canonical);
+        }
+        pendingSdtIDs.length = 0;
+    };
+
+    const registerInlineID = (id, lineText) => {
+        const cleanID = normalizeSDTID(id);
+        if (!cleanID) return lineText;
+        const existingMatch = BLOCK_ID_SUFFIX_RX.exec(lineText.trim());
+        const canonical = existingMatch ? existingMatch[2] : cleanID;
+        aliasMap.set(cleanID, canonical);
+        recordPendingAlias(canonical);
+        return existingMatch ? lineText : `${lineText} ^${canonical}`;
+    };
+
+    const attachPendingToPreviousStandaloneBlock = () => {
+        if (!pendingSdtIDs.length) return;
+        const canonical = pendingSdtIDs[0];
+        recordPendingAlias(canonical);
+        output.push(`^${canonical}`);
+    };
+
+    const attachPendingToInlineLine = lineIndex => {
+        if (!pendingSdtIDs.length) return;
+        const current = output[lineIndex] || '';
+        const existingMatch = BLOCK_ID_SUFFIX_RX.exec(current.trim());
+        const canonical = existingMatch ? existingMatch[2] : pendingSdtIDs[0];
+        recordPendingAlias(canonical);
+        if (!existingMatch) {
+            output[lineIndex] = `${current} ^${canonical}`;
+        }
+    };
+
+    for (let i = 0; i < inputLines.length; i += 1) {
+        const line = inputLines[i];
+        const trimmed = line.trim();
+
+        if (inFence) {
+            output.push(line);
+            if (/^(?:```|~~~)/u.test(trimmed)) {
+                inFence = false;
+                attachPendingToPreviousStandaloneBlock();
+            }
+            continue;
+        }
+
+        if (/^(?:```|~~~)/u.test(trimmed)) {
+            inFence = true;
+            output.push(line);
+            continue;
+        }
+
+        const sdtLineMatch = SDT_COMMENT_LINE_RX.exec(trimmed);
+        if (sdtLineMatch) {
+            const normID = normalizeSDTID(sdtLineMatch[1]);
+            if (normID && !pendingSdtIDs.includes(normID)) {
+                pendingSdtIDs.push(normID);
+            }
+            continue;
+        }
+
+        const pageMatch = ZOTERO_PAGE_COMMENT_RX.exec(trimmed);
+        if (pageMatch) {
+            const badge = formatObsidianPageLink(pageMatch[1], pdfUri);
+            if (badge) {
+                output.push(badge);
+            }
+            continue;
+        }
+
+        if (!trimmed) {
+            if (output.length && output[output.length - 1] !== '') {
+                output.push('');
+            }
+            continue;
+        }
+
+        // Track already-existing Obsidian block IDs
+        const standaloneIdMatch = STANDALONE_BLOCK_ID_RX.exec(trimmed);
+        if (standaloneIdMatch) {
+            recordPendingAlias(standaloneIdMatch[1]);
+            output.push(trimmed);
+            continue;
+        }
+
+        // Multi-line or single-line display math block `$$ ... $$`
+        if (/^\$\$/u.test(trimmed)) {
+            output.push(line);
+            const singleLineClose = /^\$\$[\s\S]*\$\$(?:\s*\([^)]+\))?(?:\s+\^[A-Za-z0-9_-]+)?$/u.test(trimmed)
+                && trimmed.length > 2;
+            if (!singleLineClose) {
+                while (i + 1 < inputLines.length) {
+                    i += 1;
+                    output.push(inputLines[i]);
+                    if (/\$\$\s*(?:\([^)]+\))?(?:\s+\^[A-Za-z0-9_-]+)?$/u.test(inputLines[i].trim())) {
+                        break;
+                    }
+                }
+            }
+            const lastMathIdx = output.length - 1;
+            const existingOnMath = BLOCK_ID_SUFFIX_RX.exec(output[lastMathIdx].trim());
+            if (existingOnMath) {
+                recordPendingAlias(existingOnMath[2]);
+            }
+            else {
+                attachPendingToPreviousStandaloneBlock();
+            }
+            continue;
+        }
+
+        // Standalone HTML <table>...</table> block
+        if (/^<table\b/iu.test(trimmed)) {
+            const tableLines = [line];
+            if (!/<\/table>/iu.test(trimmed)) {
+                while (i + 1 < inputLines.length) {
+                    i += 1;
+                    tableLines.push(inputLines[i]);
+                    if (/<\/table>/iu.test(inputLines[i])) break;
+                }
+            }
+            const converted = convertSimpleHtmlTableToGFM(tableLines.join('\n'));
+            if (converted) {
+                output.push(...converted.split('\n'));
+            }
+            else {
+                output.push(...tableLines);
+            }
+            attachPendingToPreviousStandaloneBlock();
+            continue;
+        }
+
+        // GFM pipe table block
+        if (/^\|.*\|$/u.test(trimmed)) {
+            output.push(line);
+            while (i + 1 < inputLines.length && /^\|.*\|$/u.test(inputLines[i + 1].trim())) {
+                i += 1;
+                output.push(inputLines[i]);
+            }
+            attachPendingToPreviousStandaloneBlock();
+            continue;
+        }
+
+        // Standalone image line
+        if (/^!\[[^\]]*\]\([^)]+\)\s*$/u.test(trimmed)) {
+            output.push(line);
+            attachPendingToPreviousStandaloneBlock();
+            continue;
+        }
+
+        // Regular heading / paragraph / list item / blockquote line (may carry inline <!-- sdt: ... -->)
+        let working = line;
+        const inlineMatch = INLINE_SDT_COMMENT_RX.exec(working);
+        if (inlineMatch) {
+            working = working.slice(0, inlineMatch.index).replace(/\s+$/u, '');
+            working = registerInlineID(inlineMatch[1], working);
+        }
+        const trailingID = BLOCK_ID_SUFFIX_RX.exec(working.trim());
+        if (trailingID) {
+            recordPendingAlias(trailingID[2]);
+        }
+        output.push(working);
+        if (pendingSdtIDs.length) {
+            attachPendingToInlineLine(output.length - 1);
+        }
+    }
+
+    // Pass 2: Convert `[label](#sdt-...)` links into Obsidian wikilinks `[[#^id|label]]`
+    // (or strip dead `#sdt-` hrefs when target block ID does not exist).
+    inFence = false;
+    for (let i = 0; i < output.length; i += 1) {
+        const line = output[i];
+        const trimmed = line.trim();
+        if (/^(?:```|~~~)/u.test(trimmed)) {
+            inFence = !inFence;
+            continue;
+        }
+        if (inFence) continue;
+        output[i] = rewriteMarkdownSDTLinks(line, aliasMap, validBlockIDs);
+    }
+
+    return output.join('\n').replace(/\n{3,}/gu, '\n\n');
+}
 
 /**
  * Enriches Markdown into the comprehensive De Loecker-Plus Obsidian format:
- *  - Obsidian block IDs (`^secN`, `^eqN`, `^fnN`, `^bibN`)
- *  - Clickable internal cross-links (`[[#^bibN|...]]`, `[[#^fnN|...]]`, `[[#^eqN|...]]`)
+ *  - Obsidian block IDs (`^sdt-*`, `^secN`, `^eqN`, `^fnN`, `^bibN`)
+ *  - Clickable internal cross-links (`[[#^sdt-...|...]]`, `[[#^bibN|...]]`, `[[#^fnN|...]]`, `[[#^eqN|...]]`)
  *  - Enriched References with Cited N×, DOI/ISBN, zotero:// and Vault [[Wikilinks]]
  *  - Optional Zotero Highlights & Notes callouts (`> [!quote]`)
  */
@@ -20,11 +227,13 @@ export function enrichMarkdownForObsidian({
     annotations = [],
     localMatches = new Map(),
     vaultPaperFolders = new Map(),
+    pdfUri = '',
 } = {}) {
     const raw = typeof markdown === 'string' ? markdown : '';
     if (!raw.trim()) return raw;
 
-    const lines = raw.replace(/\r\n?/gu, '\n').split('\n');
+    const normalized = normalizeReaderMarkdownForObsidian(raw, { pdfUri });
+    const lines = normalized.replace(/\r\n?/gu, '\n').split('\n');
     const eqAnchors = new Map();
     const fnAnchors = new Map();
     const bibEntries = [];
@@ -36,7 +245,8 @@ export function enrichMarkdownForObsidian({
     let inFootnotes = false;
     let bibCounter = 0;
 
-    // Pass 1: Assign block IDs to headings, equations, footnotes, and bibliography lines.
+    // Pass 1: Assign block IDs to headings, equations, footnotes, and bibliography lines
+    // while preserving any existing `^sdt-*` block IDs from SDT normalization.
     for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
         const trimmed = line.trim();
@@ -58,35 +268,51 @@ export function enrichMarkdownForObsidian({
             continue;
         }
 
-        // Display equations ending with (1), (12), (A.1)
-        const eqMatch = /\$\$[\s\S]*\$\$\s*\((\d+(?:\.\d+)?)\)\s*$/u.exec(trimmed)
-            || /^\s*\[?\$\$[^$]+\$\$\]?\s*\((\d+)\)\s*$/u.exec(trimmed);
-        if (eqMatch && !/\^[A-Za-z0-9_-]+$/u.test(trimmed)) {
-            eqCounter += 1;
+        // Display equations ending with (1), (12), (A.1), optionally followed by `^id`
+        const existingSuffix = BLOCK_ID_SUFFIX_RX.exec(trimmed);
+        const eqCandidate = existingSuffix ? existingSuffix[1].trim() : trimmed;
+        const eqMatch = /\$\$[\s\S]*\$\$\s*\((\d+(?:\.\d+)?)\)\s*$/u.exec(eqCandidate)
+            || /^\s*\[?\$\$[^$]+\$\$\]?\s*\((\d+)\)\s*$/u.exec(eqCandidate);
+        if (eqMatch) {
             const eqNum = eqMatch[1];
-            const eqID = `eq${eqNum.replace(/[^A-Za-z0-9_-]/gu, '-')}`;
-            eqAnchors.set(eqNum, eqID);
-            lines[i] = `${line} ^${eqID}`;
+            const nextStandalone = STANDALONE_BLOCK_ID_RX.exec((lines[i + 1] || '').trim());
+            const existingID = existingSuffix?.[2] || nextStandalone?.[1] || '';
+            if (existingID) {
+                eqAnchors.set(eqNum, existingID);
+            }
+            else {
+                eqCounter += 1;
+                const eqID = `eq${eqNum.replace(/[^A-Za-z0-9_-]/gu, '-')}`;
+                eqAnchors.set(eqNum, eqID);
+                lines[i] = `${line} ^${eqID}`;
+            }
             continue;
         }
 
         // Numbered footnotes at bottom
         if (inFootnotes || /^\[\^\d+\]:\s+/u.test(trimmed)) {
             const fnNumMatch = /^(?:(\d+)\.\s+|\[\^(\d+)\]:\s+)/u.exec(trimmed);
-            if (fnNumMatch && !/\^[A-Za-z0-9_-]+$/u.test(trimmed)) {
+            if (fnNumMatch) {
                 const fnNum = fnNumMatch[1] || fnNumMatch[2];
-                const fnID = `fn${fnNum}`;
-                fnAnchors.set(fnNum, fnID);
-                lines[i] = `${line} ^${fnID}`;
+                const existingFnID = BLOCK_ID_SUFFIX_RX.exec(trimmed)?.[2] || '';
+                if (existingFnID) {
+                    fnAnchors.set(fnNum, existingFnID);
+                }
+                else {
+                    const fnID = `fn${fnNum}`;
+                    fnAnchors.set(fnNum, fnID);
+                    lines[i] = `${line} ^${fnID}`;
+                }
                 continue;
             }
         }
 
         // Numbered or bulleted bibliography lines under References
-        if (inReferences && trimmed && !/^(?:#|>|\||!\[)/u.test(trimmed)) {
+        if (inReferences && trimmed && !/^(?:#|>|\||!\[|\^)/u.test(trimmed)) {
             bibCounter += 1;
-            const bibID = /\^([A-Za-z0-9_-]+)\s*$/u.exec(trimmed)?.[1] || `bib${bibCounter}`;
-            const cleanBib = trimmed.replace(/\s+\^[A-Za-z0-9_-]+$/u, '').trim();
+            const trailing = BLOCK_ID_SUFFIX_RX.exec(trimmed);
+            const bibID = trailing?.[2] || `bib${bibCounter}`;
+            const cleanBib = trailing ? trailing[1].trim() : trimmed;
             const enrichedSuffix = enrichBibliographyLine(
                 cleanBib,
                 references,
@@ -97,9 +323,7 @@ export function enrichMarkdownForObsidian({
             const finalLine = enrichedSuffix
                 ? `${cleanBib} ${enrichedSuffix}`
                 : cleanBib;
-            lines[i] = /\^[A-Za-z0-9_-]+$/u.test(trimmed)
-                ? lines[i]
-                : `${finalLine} ^${bibID}`;
+            lines[i] = `${finalLine} ^${bibID}`;
 
             const parsedBib = extractBibAuthorYear(cleanBib);
             if (parsedBib) {
@@ -448,6 +672,78 @@ function buildArticleCitationMermaid(metadata, refs, cites) {
         lines.push(`  C${i}["${lbl}"]`, `  class C${i} cite`, `  C${i} -.-> SEED`);
     });
     return lines;
+}
+
+function normalizeSDTID(value) {
+    const cleaned = String(value || '').trim().replace(/\./gu, '-');
+    return /^sdt-[A-Za-z0-9_-]+$/u.test(cleaned) ? cleaned : '';
+}
+
+function formatObsidianPageLink(rawLabel, pdfUri) {
+    const label = String(rawLabel || '').trim();
+    if (!label || !pdfUri) return '';
+    const base = String(pdfUri).replace(/\?page=\d+$/u, '');
+    const pageMatch = /^\d+$/u.exec(label);
+    const target = pageMatch ? `${base}?page=${pageMatch[0]}` : base;
+    return `*[p. ${label}](${target})*`;
+}
+
+function cleanObsidianLinkLabel(label) {
+    return String(label || '')
+        .replace(/[\r\n]+/gu, ' ')
+        .replace(/\s+/gu, ' ')
+        .trim()
+        .replace(/\|/gu, '\\|');
+}
+
+function rewriteMarkdownSDTLinks(line, aliasMap, validBlockIDs) {
+    if (!line.includes('#sdt-')) return line;
+    return line.replace(/\[((?:[^\[\]]|\\.)+)\]\(#(sdt-[A-Za-z0-9_.-]+)\)/gu, (_full, label, rawTarget) => {
+        const normID = normalizeSDTID(rawTarget);
+        const canonical = normID ? (aliasMap.get(normID) || (validBlockIDs.has(normID) ? normID : '')) : '';
+        const cleanLabel = cleanObsidianLinkLabel(label);
+        if (!canonical) return cleanLabel || label;
+        return cleanLabel ? `[[#^${canonical}|${cleanLabel}]]` : `[[#^${canonical}]]`;
+    });
+}
+
+function convertSimpleHtmlTableToGFM(html) {
+    if (!html || /\b(?:colspan|rowspan)\s*=/iu.test(html)) return '';
+    const rowMatches = [...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu)];
+    if (!rowMatches.length) return '';
+    const rows = [];
+    for (const rowMatch of rowMatches) {
+        const cellMatches = [...rowMatch[1].matchAll(/<(?:th|td)\b[^>]*>([\s\S]*?)<\/(?:th|td)>/giu)];
+        if (!cellMatches.length) continue;
+        rows.push(cellMatches.map(m => cleanTableCellHtml(m[1])));
+    }
+    if (!rows.length) return '';
+    const maxCols = Math.max(...rows.map(r => r.length));
+    if (!Number.isFinite(maxCols) || maxCols <= 0) return '';
+    const padRow = cells => {
+        const next = [...cells];
+        while (next.length < maxCols) next.push('');
+        return `| ${next.join(' | ')} |`;
+    };
+    const header = padRow(rows[0]);
+    const separator = `| ${Array.from({ length: maxCols }, () => '---').join(' | ')} |`;
+    const body = rows.slice(1).map(padRow);
+    return [header, separator, ...body].join('\n');
+}
+
+function cleanTableCellHtml(cellHtml) {
+    return String(cellHtml || '')
+        .replace(/<br\s*\/?>/giu, ' ')
+        .replace(/<[^>]+>/gu, '')
+        .replace(/&nbsp;/giu, ' ')
+        .replace(/&amp;/giu, '&')
+        .replace(/&lt;/giu, '<')
+        .replace(/&gt;/giu, '>')
+        .replace(/&quot;/giu, '"')
+        .replace(/&#39;/giu, "'")
+        .replace(/\|/gu, '\\|')
+        .replace(/\s+/gu, ' ')
+        .trim();
 }
 
 function escapeYAML(value) {
