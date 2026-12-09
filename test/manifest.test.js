@@ -24,7 +24,7 @@ test('provides the update URL required by Zotero 9', () => {
     assert.doesNotThrow(() => new URL(updateURL));
     assert.equal(
         updateURL,
-        'https://github.com/Dev-dinh/dinhtree/releases/latest/download/updates.json'
+        'https://github.com/Dev-dinh/dinh-forest/releases/latest/download/updates.json'
     );
 });
 

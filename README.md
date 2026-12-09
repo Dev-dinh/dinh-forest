@@ -1,12 +1,12 @@
-# Dinhtree
+# Dinh-Forest (Dinhtree Open-Access Edition)
 
 **Zotero 7–10 Local SDT Markdown Reader, Multi-Seed Citation Graph, Open Beside Reading Stack & Obsidian Research Bridge**
 
 [![Zotero](https://img.shields.io/badge/Zotero-7.0%20--%2010.0.*-CC2936?style=flat-square)](https://www.zotero.org/)
-[![Version](https://img.shields.io/badge/version-0.10.0-2563EB?style=flat-square)](https://github.com/Dev-dinh/dinhtree/releases)
+[![Version](https://img.shields.io/badge/version-0.10.1-2563EB?style=flat-square)](https://github.com/Dev-dinh/dinh-forest/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-10B981?style=flat-square)](LICENSE)
 
-Dinhtree turns Zotero PDFs into structured, source-linked Markdown natively on your machine, connects your literature through a multi-seed interactive Citation Graph with a dockable inline Reading Stack, and bridges papers and graph workspaces straight into Obsidian.
+Dinh-Forest (the public open-access edition of Dinhtree) turns Zotero PDFs into structured, source-linked Markdown natively on your machine, connects your literature through a multi-seed interactive Citation Graph with a dockable inline Reading Stack, and bridges papers and graph workspaces straight into Obsidian.
 
 ---
 
@@ -34,18 +34,18 @@ Dinhtree turns Zotero PDFs into structured, source-linked Markdown natively on y
 
 ### 4. Obsidian Research Bridge & Full-Text Waterfall
 - **Obsidian Export:** Exports formatted literature notes, Citation Literature Maps, Obsidian `.canvas` boards, and `_Graphs` workspace summaries directly into your Obsidian vault.
-- **Full-Text Acquisition Waterfall:** Resolves open-access PDFs via OpenAlex / Semantic Scholar and optionally bridges to **Z-Library**, **LGFetcher**, and **Actions & Tags** plugins when installed.
+- **Full-Text Acquisition Waterfall:** Resolves open-access PDFs via OpenAlex, Semantic Scholar, and Zotero's built-in Find Available PDF, with optional **Actions & Tags** plugin integration when installed.
 
 ---
 
 ## Installation
 
-1. Download `dinhtree-0.10.0.xpi` from the [GitHub Releases](https://github.com/Dev-dinh/dinhtree/releases) page (or build from source below).
+1. Download `dinhtree-0.10.1.xpi` from the [GitHub Releases](https://github.com/Dev-dinh/dinh-forest/releases) page (or build from source below).
 2. Open Zotero (`7.0` – `10.0.*`).
 3. Go to **Tools → Plugins** (or **Add-ons**), click the gear icon, and choose **Install Plugin From File...**.
-4. Select `dinhtree-0.10.0.xpi` and restart Zotero if prompted.
+4. Select `dinhtree-0.10.1.xpi` and restart Zotero if prompted.
 
-Automatic updates point to `https://github.com/Dev-dinh/dinhtree/releases/latest/download/updates.json` in [manifest.json](manifest.json).
+Automatic updates point to `https://github.com/Dev-dinh/dinh-forest/releases/latest/download/updates.json` in [manifest.json](manifest.json).
 
 ---
 
@@ -80,7 +80,7 @@ npm run package:preview
 ## Project Structure
 
 ```text
-dinhtree/
+dinh-forest/
 ├── src/
 │   ├── bootstrap.js          # Zotero lifecycle, SDT cache, toolbar/menu & bridge orchestration
 │   ├── citations/            # Graph builder, multi-seed overlaps, layout, API clients
@@ -106,4 +106,4 @@ dinhtree/
 
 Licensed under the [MIT License](LICENSE).
 
-Dinhtree (`Dev-dinh`) is built on top of the open-source foundation of [Mktero](https://github.com/tenglvjun/mktero) by Tony (`MIT License`).
+Dinh-Forest / Dinhtree (`Dev-dinh`) is built on top of the open-source foundation of [Mktero](https://github.com/tenglvjun/mktero) by Tony (`MIT License`).

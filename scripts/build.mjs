@@ -190,7 +190,7 @@ const updateManifest = {
         [manifest.applications.zotero.id]: {
             updates: [{
                 version: manifest.version,
-                update_link: `https://github.com/Dev-dinh/dinhtree/releases/download/v${manifest.version}/${xpiName}`,
+                update_link: `https://github.com/Dev-dinh/dinh-forest/releases/download/v${manifest.version}/${xpiName}`,
                 update_hash: `sha256:${digest}`,
                 applications: {
                     zotero: {

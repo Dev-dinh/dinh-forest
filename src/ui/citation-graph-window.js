@@ -211,7 +211,7 @@ class CitationGraphView {
         this.onOpenInObsidian = onOpenInObsidian;
         this.resolveObsidianPathForNode = resolveObsidianPathForNode;
         this.onSearchLibraryPapers = onSearchLibraryPapers;
-        this.bookFetchers = bookFetchers || { zlibrary: false, lgfetcher: false };
+        this.bookFetchers = bookFetchers || { any: false };
         this.onAddSeed = onAddSeed;
         this.onRemoveSeed = onRemoveSeed;
         this.onExpandNode = onExpandNode;
@@ -769,7 +769,9 @@ class CitationGraphView {
             }
             if (button.dataset.action === 'fetch-book') {
                 const selected = this.selectedNode();
-                if (selected) void this.handleFetchBook(button.dataset.fetcher || 'zlibrary', selected, button);
+                if (selected && button.dataset.fetcher) {
+                    void this.handleFetchBook(button.dataset.fetcher, selected, button);
+                }
                 return;
             }
             if (button.dataset.action === 'find-fulltext') {
@@ -2420,25 +2422,6 @@ class CitationGraphView {
             batchBtn.dataset.action = 'send-dinh-batch';
             actionRow.appendChild(batchBtn);
         }
-        const canFetchBook = lacksPDF && typeof this.onFetchBook === 'function';
-        if (canFetchBook && this.bookFetchers?.zlibrary) {
-            const zlibBtn = this.textButton(
-                this.message(isExternal ? 'graph.importAndZLibrary' : 'graph.findViaZLibrary'),
-                'citation-graph-fetcher-button'
-            );
-            zlibBtn.dataset.action = 'fetch-book';
-            zlibBtn.dataset.fetcher = 'zlibrary';
-            actionRow.appendChild(zlibBtn);
-        }
-        if (canFetchBook && this.bookFetchers?.lgfetcher) {
-            const lgBtn = this.textButton(
-                this.message(isExternal ? 'graph.importAndLGFetcher' : 'graph.findViaLGFetcher'),
-                'citation-graph-fetcher-button'
-            );
-            lgBtn.dataset.action = 'fetch-book';
-            lgBtn.dataset.fetcher = 'lgfetcher';
-            actionRow.appendChild(lgBtn);
-        }
         const activeCustomRule = this.preferredCustomRuleID
             ? (this.customActionsRules || []).find(r => r.id === this.preferredCustomRuleID)
             : null;
@@ -3392,16 +3375,6 @@ class CitationGraphView {
             impBtn.disabled = this.importedNodeIDs.has(node.id) || typeof this.onImportPaper !== 'function';
             impBtn.addEventListener('click', () => { void this.importPaper(node, impBtn); });
             row.appendChild(impBtn);
-            if (this.bookFetchers?.zlibrary && typeof this.onFetchBook === 'function') {
-                const zb = this.textButton('Z-Library', 'citation-graph-fetcher-button');
-                zb.addEventListener('click', () => { void this.handleFetchBook('zlibrary', node, zb); });
-                row.appendChild(zb);
-            }
-            if (this.bookFetchers?.lgfetcher && typeof this.onFetchBook === 'function') {
-                const lg = this.textButton('LGFetcher', 'citation-graph-fetcher-button');
-                lg.addEventListener('click', () => { void this.handleFetchBook('lgfetcher', node, lg); });
-                row.appendChild(lg);
-            }
             card.append(titleBtn, meta, row);
             list.appendChild(card);
         }

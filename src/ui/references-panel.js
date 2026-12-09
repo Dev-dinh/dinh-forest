@@ -697,42 +697,6 @@ class ReferencesPanel {
             });
             actions.appendChild(importBtn);
         }
-        const activeFetchers = typeof this.bookFetchers === 'function' ? this.bookFetchers() : this.bookFetchers;
-        const isBookEntry = Boolean(entry.isBook || entry.itemType === 'book' || entry.identifiers?.isbn);
-        const needsPDF = !alreadyPresent || status?.state === 'present-no-pdf';
-        if (needsPDF && isBookEntry && typeof this.onFetchBook === 'function' && activeFetchers?.any) {
-            const runFetch = async (provider, btn) => {
-                btn.disabled = true;
-                try {
-                    let targetMatch = match;
-                    if (!targetMatch?.itemID && typeof this.bridge?.importReference === 'function') {
-                        await this.#handleImport(entry);
-                        const stAfter = this.statusByEntryID.get(entry.id);
-                        targetMatch = stAfter?.match || stAfter?.selectedMatches?.[0] || null;
-                    }
-                    if (targetMatch?.itemID) {
-                        await this.onFetchBook(provider, { ...entry, itemID: targetMatch.itemID });
-                    }
-                }
-                finally {
-                    btn.disabled = false;
-                }
-            };
-            if (activeFetchers.zlibrary) {
-                const zBtn = this.#el('button', 'mktero-ref-action');
-                zBtn.type = 'button';
-                zBtn.textContent = 'Z-Library';
-                zBtn.addEventListener('click', () => { void runFetch('zlibrary', zBtn); });
-                actions.appendChild(zBtn);
-            }
-            if (activeFetchers.lgfetcher) {
-                const lBtn = this.#el('button', 'mktero-ref-action');
-                lBtn.type = 'button';
-                lBtn.textContent = 'LGFetcher';
-                lBtn.addEventListener('click', () => { void runFetch('lgfetcher', lBtn); });
-                actions.appendChild(lBtn);
-            }
-        }
         footer.append(pills, actions);
 
         const rowNote = this.rowMessageByEntryID.get(entry.id)

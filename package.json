@@ -1,16 +1,16 @@
 {
   "name": "dinhtree",
-  "version": "0.10.0",
-  "description": "Zotero 7–10 local SDT Markdown reader, multi-seed Citation Graph, Open Beside Reading Stack & Obsidian research bridge",
+  "version": "0.10.1",
+  "description": "Dinh-Forest (Dinhtree Open-Access Edition): Zotero 7–10 local SDT Markdown reader, multi-seed Citation Graph, Open Beside Reading Stack & Obsidian research bridge",
   "license": "MIT",
   "author": "Dev-dinh",
-  "homepage": "https://github.com/Dev-dinh/dinhtree#readme",
+  "homepage": "https://github.com/Dev-dinh/dinh-forest#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Dev-dinh/dinhtree.git"
+    "url": "git+https://github.com/Dev-dinh/dinh-forest.git"
   },
   "bugs": {
-    "url": "https://github.com/Dev-dinh/dinhtree/issues"
+    "url": "https://github.com/Dev-dinh/dinh-forest/issues"
   },
   "keywords": [
     "zotero",

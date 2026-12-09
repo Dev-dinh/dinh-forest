@@ -3,79 +3,20 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 
 import {
-    buildZLibrarySearchQuery,
     detectActionsTagsRules,
     detectBookFetchers,
     triggerActionsTagsRule,
-    triggerLGFetcher,
-    triggerZLibrary,
     triggerZoteroFindFullText,
 } from '../src/platform/zotero-book-fetchers.js';
 
-test('detectBookFetchers detects loaded Z-Library and LGFetcher plugins safely', () => {
-    const dom = new JSDOM('<!doctype html><html><body><div id="zlibrary-open-sidebar"></div><div id="lgfetcher-context-menu-item"></div></body></html>');
-    const detected = detectBookFetchers({
-        getMainWindow: () => dom.window,
-    });
-    assert.deepEqual(detected, { zlibrary: true, lgfetcher: true, any: true });
-    assert.deepEqual(detectBookFetchers({ getMainWindow: () => null }), {
-        zlibrary: false,
-        lgfetcher: false,
+test('detectBookFetchers returns inactive state in open-access edition', () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>');
+    assert.deepEqual(detectBookFetchers({ getMainWindow: () => dom.window }), {
         any: false,
     });
-});
-
-test('triggerLGFetcher selects item and dispatches command event on LGFetcher menuitem', async () => {
-    const dom = new JSDOM('<!doctype html><html><body><div id="lgfetcher-context-menu-item"></div></body></html>');
-    let selectedID = null;
-    let commanded = false;
-    const menu = dom.window.document.getElementById('lgfetcher-context-menu-item');
-    menu.addEventListener('command', () => { commanded = true; });
-
-    dom.window.ZoteroPane = {
-        async selectItem(id) { selectedID = id; },
-    };
-    const item = { id: 42 };
-    const res = await triggerLGFetcher({
-        zotero: {
-            getMainWindow: () => dom.window,
-            Items: { async getAsync(id) { return id === 42 ? item : null; } },
-        },
-        itemID: 42,
+    assert.deepEqual(detectBookFetchers({ getMainWindow: () => null }), {
+        any: false,
     });
-    assert.equal(selectedID, 42);
-    assert.equal(dom.window._lgFetcherContextSelection[0], item);
-    assert.equal(commanded, true);
-    assert.equal(res.provider, 'lgfetcher');
-});
-
-test('triggerZLibrary opens sidebar and prefers ISBN search query', async () => {
-    assert.equal(buildZLibrarySearchQuery({
-        isbn: '978-0-674-43000-6',
-        title: 'Capital',
-        authors: ['Thomas Piketty'],
-    }), '9780674430006');
-    assert.equal(buildZLibrarySearchQuery({
-        title: 'The Great Transformation',
-        authors: ['Karl Polanyi'],
-    }), 'The Great Transformation Polanyi');
-
-    const dom = new JSDOM('<!doctype html><html><body><div id="zlibrary-open-sidebar"></div><div id="zlibrary-search"><input type="text" /></div></body></html>');
-    let opened = false;
-    dom.window.document.getElementById('zlibrary-open-sidebar').addEventListener('command', () => {
-        opened = true;
-    });
-    dom.window.ZoteroPane = { async selectItem() {} };
-    const res = await triggerZLibrary({
-        zotero: {
-            getMainWindow: () => dom.window,
-            ZLibraryZotero: {},
-        },
-        itemID: 77,
-        isbn: '978-0-674-43000-6',
-    });
-    assert.equal(opened, true);
-    assert.equal(res.query, '9780674430006');
 });
 
 test('triggerZoteroFindFullText triggers ZoteroPane.findFilesForSelectedItems when item lacks PDF', async () => {

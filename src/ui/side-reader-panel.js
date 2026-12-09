@@ -99,19 +99,7 @@ export function createSideReaderPanel({
         textContent: t('sideReader.importAndLink'),
         hidden: true,
     });
-    const zlibBtn = createElement(document, 'button', {
-        className: 'mktero-side-reader-btn',
-        type: 'button',
-        textContent: t('graph.findViaZLibrary'),
-        hidden: true,
-    });
-    const lgfetcherBtn = createElement(document, 'button', {
-        className: 'mktero-side-reader-btn',
-        type: 'button',
-        textContent: t('graph.findViaLGFetcher'),
-        hidden: true,
-    });
-    actionsEl.append(openFullTabBtn, openPDFBtn, showInLibBtn, importBtn, zlibBtn, lgfetcherBtn);
+    actionsEl.append(openFullTabBtn, openPDFBtn, showInLibBtn, importBtn);
 
     const navWrap = createElement(document, 'div', {
         className: 'mktero-side-reader-nav',
@@ -349,28 +337,6 @@ export function createSideReaderPanel({
         }
     });
 
-    const handleBookFetch = async (provider, btn) => {
-        if (!currentMatch || typeof onFetchBook !== 'function') return;
-        btn.disabled = true;
-        try {
-            let target = currentMatch;
-            if (!target.itemID && typeof onImport === 'function') {
-                const imported = await onImport(target);
-                const resolvedItemID = imported?.importedItemID || imported?.match?.itemID || imported?.selectedMatches?.[0]?.itemID;
-                if (!resolvedItemID) return;
-                target = { ...target, itemID: resolvedItemID };
-                currentMatch = target;
-                renderMetadata(target);
-            }
-            await onFetchBook(provider, target);
-        }
-        finally {
-            btn.disabled = false;
-        }
-    };
-    zlibBtn.addEventListener('click', () => { void handleBookFetch('zlibrary', zlibBtn); });
-    lgfetcherBtn.addEventListener('click', () => { void handleBookFetch('lgfetcher', lgfetcherBtn); });
-
     sectionSelect.addEventListener('change', () => {
         const idx = Number(sectionSelect.value);
         if (!Number.isSafeInteger(idx)) return;
@@ -418,12 +384,6 @@ export function createSideReaderPanel({
         importBtn.hidden = hasItem || typeof onImport !== 'function';
         importBtn.disabled = false;
         importBtn.textContent = t('sideReader.importAndLink');
-        const activeFetchers = typeof bookFetchers === 'function' ? bookFetchers() : bookFetchers;
-        const showFetchers = !hasPDF && typeof onFetchBook === 'function' && (hasItem || typeof onImport === 'function');
-        zlibBtn.hidden = !(showFetchers && activeFetchers?.zlibrary);
-        lgfetcherBtn.hidden = !(showFetchers && activeFetchers?.lgfetcher);
-        zlibBtn.textContent = t(hasItem ? 'graph.findViaZLibrary' : 'graph.importAndZLibrary');
-        lgfetcherBtn.textContent = t(hasItem ? 'graph.findViaLGFetcher' : 'graph.importAndLGFetcher');
 
         const abstract = String(meta?.abstractNote || meta?.abstract || '').trim();
         abstractBox.replaceChildren();

@@ -188,8 +188,6 @@ import {
     detectBookFetchers,
     detectActionsTagsRules,
     triggerActionsTagsRule,
-    triggerLGFetcher,
-    triggerZLibrary,
     triggerZoteroFindFullText,
 } from './platform/zotero-book-fetchers.js';
 import {
@@ -3765,17 +3763,11 @@ function createTabSideReaderActions() {
 }
 
 async function fetchBookWithPlugin(provider, refOrNode) {
-    const itemID = refOrNode?.itemID || null;
-    if (provider === 'lgfetcher') {
-        return triggerLGFetcher({ zotero: Zotero, itemID });
-    }
-    return triggerZLibrary({
-        zotero: Zotero,
-        itemID,
-        isbn: refOrNode?.identifiers?.isbn || refOrNode?.isbn || '',
-        title: refOrNode?.title || '',
-        authors: refOrNode?.authors || [],
-    });
+    return {
+        triggered: false,
+        provider: String(provider || ''),
+        itemID: refOrNode?.itemID || null,
+    };
 }
 
 // The notes column of one Mktero tab: the current paper's child notes and

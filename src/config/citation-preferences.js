@@ -13,7 +13,6 @@ export const CUSTOM_ACTIONS_TAGS_RULE_PREF = 'extensions.dinhtree.customActionsT
 const SCOPUS_KEY_SOURCES = Object.freeze([
     { source: 'dinhtree', pref: SCOPUS_API_KEY_PREF },
     { source: 'zotopsi', pref: 'extensions.zotero.zotopsi.scopusApiKey' },
-    { source: 'lgfetcher', pref: 'extensions.lgfetcher.scopus.apiKey' },
 ]);
 
 const OPENALEX_KEY_SOURCES = Object.freeze([

@@ -34,7 +34,6 @@ test('CitationGraphView draws directional Ref/Cited-By styles, Legend, book squa
     dom.window.HTMLCanvasElement.prototype.getContext = () => ctx;
 
     const addedSeeds = [];
-    const fetchedBooks = [];
     let litMapExported = false;
 
     const view = createCitationGraphView({
@@ -45,7 +44,7 @@ test('CitationGraphView draws directional Ref/Cited-By styles, Legend, book squa
         cancelAnimationFrame: id => clearTimeout(id),
         measure: () => ({ width: 900, height: 600 }),
         createSimulation: () => ({ stop() {}, on() {}, tick() {}, alphaTarget() { return this; }, restart() { return this; } }),
-        bookFetchers: { zlibrary: true, lgfetcher: true, any: true },
+        bookFetchers: { any: false },
         onSearchLibraryPapers: async () => [
             { id: '1:LIB3', itemID: 3, key: 'LIB3', title: 'Third Zotero Paper', year: 2022, authors: ['A. Smith'] },
         ],
@@ -57,7 +56,6 @@ test('CitationGraphView draws directional Ref/Cited-By styles, Legend, book squa
             hasPDF: false,
             nodeId: node.id,
         }),
-        onFetchBook: async (provider, node) => fetchedBooks.push({ provider, id: node.id, itemID: node.itemID }),
         onExportLitMap: async () => { litMapExported = true; return { status: 'exported', path: '/tmp/lit.md' }; },
     });
 
@@ -117,7 +115,7 @@ test('CitationGraphView draws directional Ref/Cited-By styles, Legend, book squa
         assert.ok(ctx.__calls.dash.length > 0);
         assert.ok(ctx.__calls.roundRects > 0);
 
-        // Focus external book -> shows ISBN, Cited 4x, Shared Ref badge, Import & Z-Library/LGFetcher
+        // Focus external book -> shows ISBN, Cited 4x, Shared Ref badge, Import
         view.focus('ext:book');
         assert.match(view.details.textContent, /9780674430006/);
         assert.match(view.details.textContent, /Cited 4×/);
@@ -128,11 +126,6 @@ test('CitationGraphView draws directional Ref/Cited-By styles, Legend, book squa
         await new Promise(r => setTimeout(r, 15));
         assert.match(view.status.textContent, /Already in Zotero/);
         assert.ok(view.details.querySelector('[data-action="open-paper"]'));
-        assert.ok(view.details.querySelector('[data-action="fetch-book"][data-fetcher="zlibrary"]'));
-
-        view.details.querySelector('[data-action="fetch-book"][data-fetcher="zlibrary"]').click();
-        await new Promise(r => setTimeout(r, 15));
-        assert.deepEqual(fetchedBooks, [{ provider: 'zlibrary', id: 'ext:book', itemID: 999 }]);
 
         // Shared Only filter hides non-shared ext:cite
         const sharedBtn = view.mount.querySelector('[data-filter="shared"]');

@@ -5,7 +5,6 @@ const DEFAULT_API_BASE = 'https://api.elsevier.com/content';
 const SCOPUS_KEY_PREFS = Object.freeze([
     'extensions.dinhtree.scopusApiKey',
     'extensions.zotero.zotopsi.scopusApiKey',
-    'extensions.lgfetcher.scopus.apiKey',
 ]);
 
 export function readScopusApiKey(zotero) {

@@ -1910,16 +1910,15 @@ export function createPreferencesController({
         const settings = getCitationProviderSettings(zotero);
         if (scopusApiKeyInput) {
             scopusApiKeyInput.value = settings.scopusApiKey;
-            if (settings.scopusApiKey && settings.scopusKeySource !== 'dinhtree') {
-                scopusApiKeyInput.placeholder = `••••${settings.scopusApiKey.slice(-4)} (${settings.scopusKeySource === 'zotopsi' ? 'ZotOpsi' : 'LGFetcher'})`;
+            if (settings.scopusApiKey && settings.scopusKeySource === 'zotopsi') {
+                scopusApiKeyInput.placeholder = `••••${settings.scopusApiKey.slice(-4)} (ZotOpsi)`;
             }
             scopusApiKeyInput.addEventListener('change', saveScopusApiKey);
             scopusApiKeyInput.addEventListener('input', saveScopusApiKey);
         }
         if (scopusDetectedHint) {
-            if (settings.scopusKeySource === 'zotopsi' || settings.scopusKeySource === 'lgfetcher') {
-                const sourceName = settings.scopusKeySource === 'zotopsi' ? 'ZotOpsi' : 'LGFetcher';
-                scopusDetectedHint.textContent = t('preferences.citations.scopusDetected', { source: sourceName });
+            if (settings.scopusKeySource === 'zotopsi') {
+                scopusDetectedHint.textContent = t('preferences.citations.scopusDetected', { source: 'ZotOpsi' });
                 scopusDetectedHint.hidden = false;
             }
             else {

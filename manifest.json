@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "dinhtree",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Read Zotero PDFs as source-linked Markdown",
   "author": "dinhtree contributors",
   "icons": {
@@ -11,7 +11,7 @@
   "applications": {
     "zotero": {
       "id": "dinhtree@dev-dinh.local",
-      "update_url": "https://github.com/Dev-dinh/dinhtree/releases/latest/download/updates.json",
+      "update_url": "https://github.com/Dev-dinh/dinh-forest/releases/latest/download/updates.json",
       "strict_min_version": "7.0",
       "strict_max_version": "10.0.*"
     }
